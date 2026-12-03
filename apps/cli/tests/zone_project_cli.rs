@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -31,12 +32,16 @@ struct Project {
 
 impl Project {
     fn new() -> Self {
+        static NEXT_PROJECT: AtomicUsize = AtomicUsize::new(0);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root =
-            std::env::temp_dir().join(format!("xivl-zone-cli-{}-{stamp}", std::process::id()));
+        let sequence = NEXT_PROJECT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "xivl-zone-cli-{}-{stamp}-{sequence}",
+            std::process::id()
+        ));
         fs::create_dir(&root).unwrap();
         fs::create_dir(root.join("client")).unwrap();
         let fixtures =
