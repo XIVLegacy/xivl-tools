@@ -14,6 +14,7 @@ const REFS: usize = TBD + 0x70;
 const TRIANGLES: usize = GBD + 0x300;
 const VERTICES: usize = GBD + 0x380;
 const MAX_TEMPLATE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_BRANCHING_TREE_CAPACITY: usize = 16384;
 
 /// Author a retained-allocation single-leaf PHB. Unsupported templates fail
 /// before any bytes are changed. Unresolved bytes and all offsets are retained.
@@ -84,7 +85,7 @@ struct SingleLeaf {
 /// Reallocate a dimension-one PHB with one binary tree per TBC.
 /// The explicit template must satisfy the retained single-leaf input profile.
 pub fn author_phb_branching(template: &[u8], geometry: &CollisionGeometry) -> Result<Vec<u8>> {
-    author_branching_with_capacity(template, geometry, 16384)
+    author_phb_branching_with_capacity(template, geometry, MAX_BRANCHING_TREE_CAPACITY)
 }
 
 struct BuiltTree {
@@ -287,11 +288,16 @@ fn build_nodes(
     Ok(index)
 }
 
-fn author_branching_with_capacity(
+/// Author a branching PHB with an explicit maximum reference count per tree.
+/// The capacity is in `1..=16384`, with at most 512 trees in the output.
+pub fn author_phb_branching_with_capacity(
     template: &[u8],
     geometry: &CollisionGeometry,
     capacity: usize,
 ) -> Result<Vec<u8>> {
+    if !(1..=MAX_BRANCHING_TREE_CAPACITY).contains(&capacity) {
+        return Err(author_error(0, "PHB tree capacity must be in 1..=16384"));
+    }
     let profile = SingleLeaf::parse(template)?;
     let global = geometry_bounds(geometry)?;
     checked_u16(geometry.triangles.len() - 1, geometry.triangles.len() - 1)?;
@@ -1565,9 +1571,47 @@ mod tests {
     }
 
     #[test]
+    fn branching_explicit_capacity_bounds_tree_count() {
+        let template = template();
+        let geometry = seeded_mesh(513);
+        assert_eq!(
+            author_phb_branching_with_capacity(&template, &geometry, MAX_BRANCHING_TREE_CAPACITY)
+                .unwrap(),
+            author_phb_branching(&template, &geometry).unwrap()
+        );
+        for capacity in [0, MAX_BRANCHING_TREE_CAPACITY + 1] {
+            let error =
+                author_phb_branching_with_capacity(&template, &geometry, capacity).unwrap_err();
+            assert_eq!(
+                (error.kind(), error.offset()),
+                (ErrorKind::InvalidAttributeValue, 0)
+            );
+        }
+        let error = author_phb_branching_with_capacity(&template, &geometry, 1).unwrap_err();
+        assert_eq!(
+            (error.kind(), error.detail()),
+            (
+                ErrorKind::ResourceLimitExceeded,
+                "PHB TBC count exceeds 512"
+            )
+        );
+
+        let output = author_phb_branching_with_capacity(&template, &geometry, 2).unwrap();
+        assert_eq!(&output[GBD + 0x34..GBD + 0x38], &[1, 1, 0, 0]);
+        let list = GBD + read_u32(&output, GBD + 0x1c).unwrap() as usize;
+        assert_eq!(&output[list + 512..list + 516], &[0, 1, 255, 255]);
+        assert_eq!(
+            crate::phb_tree::validate_phb_tree(&output)
+                .unwrap()
+                .reference_count,
+            513
+        );
+    }
+
+    #[test]
     fn branching_seeded_exhaustive_aabb_query_coverage() {
         let geometry = seeded_mesh(3000);
-        let out = author_branching_with_capacity(&template(), &geometry, 2048).unwrap();
+        let out = author_phb_branching_with_capacity(&template(), &geometry, 2048).unwrap();
         let report = crate::phb_tree::validate_phb_tree(&out).unwrap();
         assert_eq!(report.tree_count(), 2);
         let boxes = geometry
