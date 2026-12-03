@@ -41,9 +41,12 @@ prefix tables, unused allocation bytes, gaps, and trailer are retained.
 contract and retained single-leaf template input profile. It supports up to
 65536 global vertices and 65536 global triangles, with at most 16384 references
 per TBD and one TBD per TBC. Each triangle is referenced exactly once. The
-dimension-one grid lists every TBC, with a maximum of 512 TBC IDs. The global
-triangle limit bounds this writer to four TBCs. Empty optional tails are
-emitted. Non-finite or unrepresentable float and index arithmetic is rejected.
+dimension-one grid lists every TBC, with a maximum of 512 TBC IDs. The default
+capacity of 16384 references bounds the output to four TBCs.
+`author_phb_branching_with_capacity(template, &CollisionGeometry, capacity)`
+accepts a capacity from 1 through 16384. Smaller capacities can produce more
+TBCs, up to the same 512-ID limit. Empty optional tails are emitted.
+Non-finite or unrepresentable float and index arithmetic is rejected.
 
 Consecutive groups retain original triangle IDs. Each group uses stable median
 splits on the widest vertex-centroid axis, with X, Y, Z axis ties and original
@@ -72,6 +75,9 @@ new output:
 cargo run --locked -p xivl-formats --example phb_collision_author -- <native-phb-input> <geometry-json-input> <new-output>
 cargo run --locked -p xivl-formats --example phb_collision_author -- --profile branching <native-phb-input> <geometry-json-input> <new-output>
 ```
+
+Pass `--tree-capacity N` after `--profile branching` to set the maximum
+references per tree for that output.
 
 The JSON contract is:
 

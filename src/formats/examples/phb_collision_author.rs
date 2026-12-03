@@ -12,7 +12,9 @@ use std::process;
 
 use xivl_formats::collision_json::{parse_geometry_json, MAX_GEOMETRY_JSON_BYTES};
 use xivl_formats::digest::sha256_hex;
-use xivl_formats::phb_author::{author_phb, author_phb_branching};
+use xivl_formats::phb_author::{
+    author_phb, author_phb_branching, author_phb_branching_with_capacity,
+};
 use xivl_formats::phb_tree::validate_phb_tree;
 use xivl_formats::zone::parse_phb;
 
@@ -31,7 +33,7 @@ fn run() -> Result<(), String> {
         .next()
         .unwrap_or_else(|| "phb_collision_author".into());
     let first = arguments.next().ok_or_else(|| usage(&program))?;
-    let (profile, first) = if first == "--profile" {
+    let (profile, mut first) = if first == "--profile" {
         let profile = arguments.next().ok_or_else(|| usage(&program))?;
         let first = arguments.next().ok_or_else(|| usage(&program))?;
         (profile, first)
@@ -41,6 +43,21 @@ fn run() -> Result<(), String> {
     if profile != "single-leaf" && profile != "branching" {
         return Err("profile must be single-leaf or branching".into());
     }
+    let capacity = if first == "--tree-capacity" {
+        if profile != "branching" {
+            return Err("--tree-capacity requires the branching profile".into());
+        }
+        let value = arguments.next().ok_or_else(|| usage(&program))?;
+        let capacity = value
+            .to_str()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|capacity| (1..=16384).contains(capacity))
+            .ok_or("tree capacity must be an integer in 1..=16384")?;
+        first = arguments.next().ok_or_else(|| usage(&program))?;
+        Some(capacity)
+    } else {
+        None
+    };
     let template = PathBuf::from(first);
     let geometry_json = arguments
         .next()
@@ -85,7 +102,9 @@ fn run() -> Result<(), String> {
     )?;
     let geometry =
         parse_geometry_json(&geometry_json_bytes).map_err(|error| error.detail().to_string())?;
-    let output_bytes = if profile == "branching" {
+    let output_bytes = if let Some(capacity) = capacity {
+        author_phb_branching_with_capacity(&template_bytes, &geometry, capacity)
+    } else if profile == "branching" {
         author_phb_branching(&template_bytes, &geometry)
     } else {
         author_phb(&template_bytes, &geometry)
@@ -123,7 +142,7 @@ fn run() -> Result<(), String> {
 
 fn usage(program: &std::ffi::OsStr) -> String {
     format!(
-        "usage: {} [--profile single-leaf|branching] <native-phb-input> <geometry-json-input> <new-output>",
+        "usage: {} [--profile single-leaf|branching] [--tree-capacity 1..=16384] <native-phb-input> <geometry-json-input> <new-output>",
         Path::new(program).display()
     )
 }
