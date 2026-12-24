@@ -19,6 +19,7 @@ const VOCABULARY: &[(u8, &str)] = &[
     (0x22, "kilo"),
     (0x24, "seconds"),
     (0x25, "time"),
+    (0x26, "float"),
     (0x28, "sheet"),
     (0x29, "string"),
     (0x2b, "head"),
@@ -36,7 +37,8 @@ const ALL_MARKERS: &str = concat!(
     "[@color:0213020103][@edge-color:0214020103][@soft-hyphen:0216020103]",
     "[@bold:0219020103][@italic:021a020103][@non-breaking-space:021d020103]",
     "[@hyphen:021f020103][@number:0220020103][@kilo:0222020103]",
-    "[@seconds:0224020103][@time:0225020103][@sheet:0228020103]",
+    "[@seconds:0224020103][@time:0225020103][@float:0226020103]",
+    "[@sheet:0228020103]",
     "[@string:0229020103][@head:022b020103][@split:022c020103]",
     "[@head-all:022d020103][@lower:022f020103][@english-noun:0231020103]",
     "[@german-noun:0232020103][@french-noun:0233020103]",
@@ -100,7 +102,7 @@ fn all_macro_names_and_literal_markers_are_public_contracts() {
 
 #[test]
 fn compact_integers_and_all_packed_integer_masks_have_literal_values() {
-    for value in 0..=206u32 {
+    for value in 0..=214u32 {
         let raw = [value as u8 + 1];
         assert_eq!(expressions(&raw), Ok(vec![integer(value, &raw)]));
     }
@@ -128,7 +130,7 @@ fn compact_integers_and_all_packed_integer_masks_have_literal_values() {
 
 #[test]
 fn every_placeholder_and_prefix_operator_retains_its_tree() {
-    for lead in (0xd0..=0xdf).chain([0xec]) {
+    for lead in (0xd8..=0xdf).chain([0xec]) {
         assert_eq!(
             expressions(&[lead]),
             Ok(vec![Expression::Placeholder(lead)])
@@ -136,10 +138,10 @@ fn every_placeholder_and_prefix_operator_retains_its_tree() {
     }
     for code in 0xe8..=0xeb {
         assert_eq!(
-            expressions(&[code, 0xd2]),
+            expressions(&[code, 0xda]),
             Ok(vec![Expression::Unary {
                 code,
-                operand: Box::new(Expression::Placeholder(0xd2)),
+                operand: Box::new(Expression::Placeholder(0xda)),
             }])
         );
     }
@@ -184,6 +186,20 @@ fn strings_use_expression_integer_lengths_and_keep_nested_raw_tokens() {
             assert_eq!(token.expressions(), Ok(Vec::new()));
             assert_eq!(token.raw_bytes(), [2, 0x10, 1, 3]);
         }
+    }
+}
+
+#[test]
+fn string_lengths_accept_every_one_byte_integer_lead() {
+    for (lead, length) in [(0xd0u8, 207usize), (0xd7, 214)] {
+        let mut payload = vec![0xff, lead];
+        payload.extend(std::iter::repeat_n(b'A', length));
+        let decoded = expressions(&payload).unwrap();
+        let [Expression::String { raw_length, value }] = decoded.as_slice() else {
+            panic!("expected one string expression");
+        };
+        assert_eq!(raw_length, &[lead]);
+        assert_eq!(value.encode(), vec![b'A'; length]);
     }
 }
 

@@ -9,7 +9,7 @@
   },
   "formatId": "rich-string",
   "id": "rich-string-public-vocabulary",
-  "notes": "All 26 named control codes retain token names, spans, payload digests, and lossless re-encoding metadata.",
+  "notes": "All 27 named control codes retain token names, spans, payload digests, and lossless re-encoding metadata.",
   "operation": "rich-string",
   "schemaVersion": 1
 }
