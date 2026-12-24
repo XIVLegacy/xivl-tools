@@ -94,7 +94,7 @@ declared columns in the CSV header. A partially present triple fails.
 Direct cataloging and the comparison corpus both confirm that the complete
 triples are absent rather than reachable through another path.
 
-The `supported` rich-string read contract covers framing, all 26 code
+The `supported` rich-string read contract covers framing, all 27 code
 names, bounded prefix expressions, unknown tokens, and malformed input.
 Its separately supported text export retains literal text and exact raw
 tokens through CSV escaping, including tokens whose expressions fail.

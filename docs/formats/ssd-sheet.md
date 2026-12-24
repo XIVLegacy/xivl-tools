@@ -298,8 +298,12 @@ All 27 retail codes have one name:
 ```
 
 The name `float` is Lumina's and does not describe the retail handler. The
-client at `0x00C9F990` decodes a value and a divisor and prints the truncated
-quotient. It does not decode a third operand.
+client at `0x00C9F990` decodes a value and a divisor and prints their quotient
+truncated toward zero. It does not decode a third operand. The result is exact
+when the divisor is a multiple of 10, and a divisor of 0 faults on that path.
+Other divisors convert both operands to float32 and round the quotient to
+float32 before truncating, so above 2^24 the output can differ from the exact
+truncated quotient.
 
 Payload expressions use a recursive prefix grammar: compact integers, clock
 fields, parameter references, comparison operators, and framed strings. An
