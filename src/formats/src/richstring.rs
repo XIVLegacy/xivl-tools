@@ -4,7 +4,7 @@
 //! `0x02 <code> <length> <payload> 0x03`. This module models it losslessly:
 //! text runs keep their characters, tokens keep their code and their raw
 //! payload bytes, and [`RichString::encode`] reproduces the input byte for
-//! byte. The 26 codes present in the frozen client are named, and their
+//! byte. The 27 codes present in the frozen client are named, and their
 //! payloads use the recursive expression grammar modeled below. Unknown
 //! codes and non-expression payloads remain lossless through their raw bytes.
 //! Evidence: `docs/formats/ssd-sheet.md`, "Rich-string control tokens".
@@ -45,6 +45,7 @@ pub enum MacroCode {
     Kilo,
     Seconds,
     Time,
+    Float,
     Sheet,
     String,
     Head,
@@ -77,6 +78,7 @@ impl MacroCode {
             0x22 => Self::Kilo,
             0x24 => Self::Seconds,
             0x25 => Self::Time,
+            0x26 => Self::Float,
             0x28 => Self::Sheet,
             0x29 => Self::String,
             0x2B => Self::Head,
@@ -109,6 +111,7 @@ impl MacroCode {
             Self::Kilo => "kilo",
             Self::Seconds => "seconds",
             Self::Time => "time",
+            Self::Float => "float",
             Self::Sheet => "sheet",
             Self::String => "string",
             Self::Head => "head",
@@ -130,6 +133,8 @@ pub enum Expression {
         value: u32,
         raw: Vec<u8>,
     },
+    /// A one-byte value the payload does not carry: a clock field
+    /// (`0xD8..=0xDF`), or `0xEC`, which retail reads as zero.
     Placeholder(u8),
     Unary {
         code: u8,
@@ -417,7 +422,7 @@ impl Token {
 
 fn parse_expression(data: &[u8], depth: usize) -> Option<(Expression, usize)> {
     let lead = *data.first()?;
-    if (1..0xD0).contains(&lead) || (0xF0..=0xFE).contains(&lead) {
+    if (1..0xD8).contains(&lead) || (0xF0..=0xFE).contains(&lead) {
         let (value, consumed) = decode_integer(data)?;
         return Some((
             Expression::Integer {
@@ -427,7 +432,7 @@ fn parse_expression(data: &[u8], depth: usize) -> Option<(Expression, usize)> {
             consumed,
         ));
     }
-    if (0xD0..=0xDF).contains(&lead) || lead == 0xEC {
+    if (0xD8..=0xDF).contains(&lead) || lead == 0xEC {
         return Some((Expression::Placeholder(lead), 1));
     }
     if (0xE8..=0xEB).contains(&lead) {
@@ -478,7 +483,7 @@ fn parse_expression(data: &[u8], depth: usize) -> Option<(Expression, usize)> {
 
 fn decode_integer(data: &[u8]) -> Option<(u32, usize)> {
     let lead = *data.first()?;
-    if (1..0xD0).contains(&lead) {
+    if (1..0xD8).contains(&lead) {
         return Some((u32::from(lead - 1), 1));
     }
     if !(0xF0..=0xFE).contains(&lead) {
@@ -688,6 +693,7 @@ mod tests {
             (0x22, "kilo"),
             (0x24, "seconds"),
             (0x25, "time"),
+            (0x26, "float"),
             (0x28, "sheet"),
             (0x29, "string"),
             (0x2B, "head"),
@@ -698,7 +704,7 @@ mod tests {
             (0x32, "german-noun"),
             (0x33, "french-noun"),
         ];
-        assert_eq!(expected.len(), 26);
+        assert_eq!(expected.len(), 27);
         for (code, name) in expected {
             assert_eq!(MacroCode::from_byte(code).name(), name);
         }

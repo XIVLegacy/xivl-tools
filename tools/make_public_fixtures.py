@@ -2258,6 +2258,7 @@ def build_fixtures() -> dict[str, bytes]:
         0x22,
         0x24,
         0x25,
+        0x26,
         0x28,
         0x29,
         0x2B,
@@ -2286,20 +2287,20 @@ def build_fixtures() -> dict[str, bytes]:
     # Every established expression lead appears in a separate small token
     # frame. The bytes are authored independently of the Rust expression
     # reader, and direct lengths keep this fixture compact.
-    expression_tokens = [token(0x08, bytes([lead])) for lead in range(0x01, 0xD0)]
+    expression_tokens = [token(0x08, bytes([lead])) for lead in range(0x01, 0xD8)]
     for lead in range(0xF0, 0xFF):
         mask = (lead + 1) & 0x0F
         lanes = [8, 4, 2, 1]
         data = bytes(0x20 + index for index, bit in enumerate(lanes) if mask & bit)
         expression_tokens.append(token(0x08, bytes([lead]) + data))
     expression_tokens.extend(
-        token(0x08, bytes([lead])) for lead in list(range(0xD0, 0xE0)) + [0xEC]
+        token(0x08, bytes([lead])) for lead in list(range(0xD8, 0xE0)) + [0xEC]
     )
     expression_tokens.extend(
-        token(0x08, bytes([lead, 0xD0])) for lead in range(0xE8, 0xEC)
+        token(0x08, bytes([lead, 0xD8])) for lead in range(0xE8, 0xEC)
     )
     expression_tokens.extend(
-        token(0x08, bytes([lead, 0xD0, 0xD1])) for lead in range(0xE0, 0xE6)
+        token(0x08, bytes([lead, 0xD8, 0xD9])) for lead in range(0xE0, 0xE6)
     )
     expression_tokens.extend(
         [

@@ -56,7 +56,20 @@ rather than relying on adjacency:
   written out, so nothing here infers a resource from its neighbour.
 
 The `mode`, `cache`, `type`, `column_max`, `column_count`, and `index`
-values are carried verbatim and are not interpreted here.
+values are carried verbatim and are not interpreted by this project.
+
+The client uses `cache` and `type` to choose how it holds a sheet's rows.
+This comes from static reading of the retail executable
+(`0x00CB05CF..0x00CB062E`, `0x00CB0140..0x00CB02EC`), not from running it.
+
+- `cache` is a number. A negative value becomes 10.
+- `cache` of 0 preloads the sheet whatever `type` says.
+- Otherwise `type="all"` preloads, `type="list"` uses the `CacheList` class,
+  and any other value uses `CacheMap`, with `cache` as the capacity.
+
+The code also has a module row limit that moves a preloaded sheet over the
+limit to `CacheMap` with capacity 256. Both observed initializers pass a limit
+of 0, which leaves it off.
 
 ## The SSD document subset
 
@@ -249,7 +262,7 @@ A payload may contain its own `0x02 .. 0x03` pair. This project does not
 descend into one: the payload is kept whole, so the representation stays
 lossless without asserting a nesting rule.
 
-26 distinct codes appear:
+26 distinct codes appear as top-level tokens in the string streams:
 
 ```text
 code 0x10 70238   0x16 28252   0x1d 21796   0x14 18439   0x08 15938
@@ -260,12 +273,17 @@ code 0x10 70238   0x16 28252   0x1d 21796   0x14 18439   0x08 15938
      0x11     4
 ```
 
+A twenty-seventh code, `0x26`, does not appear at the top level. Decoding the
+string expressions in each payload and counting the tokens inside them, at any
+depth, finds 14 tokens with that code. That walk had no payload decoding
+failures and found no expression lead in `D0..D8`.
+
 The codes use the same SeString macro vocabulary retained by the modern
 Lumina reader. The comparison used
 [Lumina revision 02934e4](https://github.com/NotAdam/Lumina/commit/02934e4a077de6118fca5f8e0d7baad7048596bc);
 its `MacroCode.cs` hashed to
 `78156B8963555937DD183125110CCFDFC661B54A1D9A65ACC12EBB6B944A2883`.
-All 26 retail codes have one name:
+All 27 retail codes have one name:
 
 ```text
 07 set-time             08 if               09 switch
@@ -273,14 +291,18 @@ All 26 retail codes have one name:
 13 color                14 edge-color       16 soft-hyphen
 19 bold                 1A italic           1D non-breaking-space
 1F hyphen               20 number           22 kilo
-24 seconds              25 time             28 sheet
-29 string               2B head             2C split
-2D head-all             2F lower            31 english-noun
-32 german-noun          33 french-noun
+24 seconds              25 time             26 float
+28 sheet                29 string           2B head
+2C split                2D head-all         2F lower
+31 english-noun         32 german-noun      33 french-noun
 ```
 
-Payload expressions use a recursive prefix grammar: compact integers,
-parameter references, comparison operators, and framed strings. An
+The name `float` is Lumina's and does not describe the retail handler. The
+client at `0x00C9F990` decodes a value and a divisor and prints the truncated
+quotient. It does not decode a third operand.
+
+Payload expressions use a recursive prefix grammar: compact integers, clock
+fields, parameter references, comparison operators, and framed strings. An
 independent pass parsed every payload of all 223513 retail tokens with zero
 unconsumed bytes and zero failures. Names and parsed expressions supplement
 the raw token bytes; they never replace them.
@@ -294,7 +316,7 @@ mutation of every committed fixture.
 ### Rich-string read and text-export contract
 
 Read is `supported` for UTF-8 text runs and the token framing described
-above. All 26 known codes have names. Unknown code bytes remain tokens
+above. All 27 known codes have names. Unknown code bytes remain tokens
 with the name `unknown`; no code is executed or rendered. The direct,
 byte, byte-scaled, and word length bytes are retained verbatim, including
 noncanonical forms that frame correctly. Unestablished length leads,
@@ -307,9 +329,10 @@ independently of any macro's runtime meaning:
 
 | Lead | Expression |
 |---|---|
-| `01..CF` | Integer with value `lead - 1`. |
+| `01..D7` | Integer with value `lead - 1`. |
 | `F0..FE` | Integer with mask `(lead + 1) & 0x0F`. Bits `8,4,2,1` select nonzero bytes at shifts `24,16,8,0`, read in that order. Unselected bytes are zero. |
-| `D0..DF`, `EC` | Placeholder retaining its code. |
+| `D8..DF` | Clock field, kept as a placeholder with its code. |
+| `EC` | Placeholder retaining its code. The client reads it as integer 0. |
 | `E8..EB` | Unary node followed by one expression. |
 | `E0..E5` | Binary node followed by left and right expressions. |
 | `FF` | String: an encoded integer byte length followed by that many rich-string bytes. |
@@ -322,6 +345,14 @@ operand, selected zero integer byte, invalid string body, or truncated
 integer or string fails expression decoding. Nesting permits 64
 unary/binary edges on either operand path and refuses deeper expressions
 before unbounded recursion.
+
+The integer and clock leads follow the client's expression reader at
+`0x00CB2D50`, as recorded in
+`xivl-decomp:docs/resource/sqwt-plain-text-reference-lookup.md` (SQTP-05)
+and `xivl-decomp:docs/resource/rich-text-sheet-and-case-handlers.md` (RT-06).
+This grammar is stricter than the client in places: the client accepts zero
+bytes selected by an `F0..FE` mask and consumes both operands of `E6` and
+`E7`.
 
 An expression failure returns the payload-relative start of the first
 undecodable top-level expression, not the innermost offending byte.
