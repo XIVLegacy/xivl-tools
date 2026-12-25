@@ -43,7 +43,9 @@ directories, `client/vfx`, and `client/cut`, and selects every PWIB there, so
 control-only banks do not depend on an embedded animation signature. The
 character/effect routes come from the routing note. Cutscene SCB framing is
 recorded in `xivl-decomp:docs/resource/cut-scheduler-clip-layout.md`, "Resource
-header and directory". The CIB families in
+header and directory". MCB framing is recorded in
+`xivl-decomp:docs/resource/acb-mcb-container-layouts.md`, "Chunk directory".
+The CIB families in
 `xivl-decomp:docs/resource/monster-action-scheduler-corpus.md`, "Banks without
 SCB", remain opaque to this reader. Only bounded resources contribute decoded
 framing measurements. `--cli` also invokes explicit animation inspection on
@@ -118,7 +120,10 @@ direct resource with one of those tags. A PWIB wrapper is accepted around
 either shape. Only entries whose first eight available bytes are SEDB plus
 one of these animation tags are selected. Selected entries must fit wholly
 inside the first segment and must not overlap or alias another selected
-entry. Nested banks and the second PWIB segment remain opaque.
+entry. Nested banks and the second PWIB segment remain opaque. MCB, SCB, and
+MTB resources also occur in nested RES directories, for example the MCB and MTB
+in `client/chara/mon/m029/act/emp_emp/wss/base/0007`. The reader does not
+select those.
 
 MCB and SCB receive only a fixed SEDB header check and an opaque entry span
 and digest. Their commands, scheduler blocks, and timing fields are not read.
@@ -155,17 +160,39 @@ named kind; later duplicate names do not select it.
 
 No section-length field is established. A section's reported `view` ends at
 the next section offset, name start, or resource end. This is a bounded view,
-including any alignment slack, rather than a decoded payload length. The
-first dword is interpreted as the name index. Everything after that dword,
-including the rest of the section header, remains opaque. `Header`, `Curve`,
-and `SpuBinary` are recognized structural names. All other names report kind
-`opaque`. Reports expose name spans and digests, never their contents.
+including any alignment slack, rather than a decoded payload length. The first
+dword is interpreted as the name index. Everything after that dword, including
+the rest of the section header, remains opaque. `Header`, `Curve`, and
+`SpuBinary` are recognized structural names. All other names report kind
+`opaque`. In the client a section can also carry a group name and then holds
+the curve records of that group. Reports expose name spans and digests, never
+their contents.
 
 The library retains table offsets and section indexes. Inspection reports
 table counts, spans and digests, section views, entry subtypes, and opaque
 spans and digests. The supplied slice is the authoritative extent for a
 standalone MTB whose advisory size is zero. Embedded MTB reads use the RES
 entry's declared bounded slice instead of searching for another signature.
+
+## Client meaning of opaque payloads
+
+The reader does not interpret any of the following. The cited pages are static
+readings of the client and establish no playback.
+
+| Content | Client meaning | Source |
+|---|---|---|
+| MTB Header payload | A group count, group-name indexes, flags, and a `Curve` section count that applies when the group count is zero | `xivl-decomp:docs/resource/mtb-container-framing.md`, "Header payload" |
+| MTB section header `0x04` to `0x0F` | No reader found | The same page, "Open" |
+| `Curve` and group-named sections | Property records. A type byte selects the curve class, and with it the value form and interpolation | `xivl-decomp:docs/resource/mtb-compressed-curve-codecs.md`, "Property type to class" |
+| `SpuBinary` section | One big-endian motion blob after a big-endian byte count. Its channel kinds are a separate id space from the property types | `xivl-decomp:docs/resource/mtb-container-framing.md`, "SpuBinary payload", and the codec page, "SpuBinary channel kinds" |
+| MTB playback time | Frames of 1/30 second at rate 1.0. A layer loops by default | `xivl-decomp:docs/resource/mtb-layer-playback.md`, "Time advance" and "Loop and clamp" |
+| MCB | The timed clips of one motion, in a chunk directory that starts with `@RST`. This grammar differs from the SCB grammar | `xivl-decomp:docs/resource/acb-mcb-container-layouts.md`, "Chunk directory" and "Block and clip records" |
+| MCB to MTB | Actor record 0 holds an index into the `RIDTBL` chunk, which names the MTB | The same page, "MCB to MTB" |
+| MCB clip ticks | 10000 ticks for one frame at 30 frames per second | The same page, "Block and clip records" |
+
+The codec page records no reader for the Header f32 at `0x00` and leaves the
+target of a numeric Curve section identifier open. Root motion is unknown on
+the layer page. The MCB page leaves several clip payloads undecoded.
 
 ## Refusals
 
@@ -199,7 +226,10 @@ Only the container directory and MTB section framing are read. Header payload
 fields, group-to-curve selection, curve records and sampling, SpuBinary motion
 data, transforms, bone bindings, MCB commands, SCB scheduler blocks and clips,
 time units, CIB control tables, effect payloads, and runtime routing and
-playback remain outside this claim. Version `0x42` and older MTBs are refused.
+playback remain outside this claim. The section
+[Client meaning of opaque payloads](#client-meaning-of-opaque-payloads) cites
+the evidence for those with a recorded client meaning. Version `0x42` and older
+MTBs are refused. The client accepts versions above `0x30`.
 SEDB flag meanings and unread header bytes remain opaque.
 Other SEDB entries and nested banks remain opaque. Banks containing only CIB
 controls have no direct recognized animation entry and are refused.
