@@ -216,7 +216,7 @@ That command is research only. It makes no support claim, never runs in
 CI, requires an explicit `--client-root`, and prints counts, offsets,
 resource ids, sizes, SHA-256 identities, and a small set of chunk tags.
 
-The install contains 9970 RES resources and 9969 `wrb` trees. The one RES
+The `data/` tree contains 9970 RES resources and 9969 `wrb` trees. The one RES
 without `wrb` is 0x15D90001, whose identity and header exception are recorded
 in [SEDB and RES](sedb-res.md#res-subresource-directory).
 
@@ -249,8 +249,15 @@ leaves separately: 36624 of each, for 73248 chunks in total.
 Chunk `+0x04` is zero on all 397048 chunks. Padded size is zero on 103155
 chunks, including all 9969 WRB containers and 9969 of the 11306 MDL
 containers. Every MESH has exactly one RSID (size 0x20), RSTP (0x14), PRID
-(0x20), and PRTP (0x14). All 101272 of these payloads are zero, with meaning
-unresolved. Chunk sizes include the 16-byte chunk header.
+(0x20), and PRTP (0x14). All 101272 of these payloads are zero. Chunk sizes
+include the 16-byte chunk header.
+
+The client copies all four payloads into its mesh object, and a nonzero RSID
+selects identifier matching in the material binding
+(`xivl-decomp:docs/resource/wrb-model-chunk-readers.md`, "Reader table" and
+"Resource identifier chunks"). INFERRED: RSTP and PRTP hold the types of the
+RSID and PRID resources. The client also collects the identifiers of meshes with a
+nonzero RSID into a list whose consumer is unresolved.
 
 All 11306 NAME bodies and all 25318 STR bodies hold a nonempty printable
 ASCII string followed by a NUL, with only zero bytes after it. The census
@@ -347,7 +354,7 @@ from the front for the large majority of faces.
 
 ### Polygon groups
 
-There are three PGRP chunks install-wide, all in model 0x897D0398,
+The `data/` tree has three PGRP chunks, all in model 0x897D0398,
 `data/89/7D/03/98.DAT`, 48960 bytes, SHA-256
 `65d7f608b206320cadf4989ee3029f10df1834c65adbc7fd342b8bf5b859e8f4`.
 The payload is big-endian u32 `triangleCount`, u32 `indexOffset` (0x0C),
@@ -356,8 +363,18 @@ to the payload end. `indexOffset + 2 * triangleCount == nameOffset`.
 
 The first mesh's two groups, of 24 and 144 triangles, partition its 168
 triangles. The second mesh's group covers 32 of its 152 triangles. These
-checks establish that the indices name triangles. The other 25316 meshes
+checks establish that the indices name triangles. The other 25316 `data/` meshes
 have no PGRP.
+
+PGRP is common in character models.
+`xivl-decomp:docs/resource/wrb-model-chunk-readers.md`, "Installed models", counts
+4533 PGRP chunks across a sample of 3601 meshes, read from every third model file
+under `client/chara`. Its "Polygon groups" section records the client use: each
+group has a runtime attribute byte, which is not part of the PGRP payload. When the
+client applies a nonzero byte, it collapses the listed triangles in the index
+buffer. INFERRED: this hides the group after an appearance change
+(`xivl-decomp:docs/actor/appearance-color-rows.md`, "Effect of the attribute bytes
+on indices"). The reader keeps PGRP opaque.
 
 ## Claim boundary
 
@@ -369,20 +386,21 @@ structure, unknown ranges, exact tags, no-MESH resources, malformed
 descriptors, truncation, counts, and nesting. The pinned private cases
 require an explicit frozen root and preserve only structure and digests.
 
-Declaration metadata does not establish stored skeletal weights, bone indices,
-palette correspondence, or skinning. Those gaps remain unresolved in
-`xivl-decomp:docs/resource/wrb-vertex-declaration.md`, "Reproduction and limits".
-Unmapped usages and format/component combinations remain opaque as described
+Declaration metadata alone does not establish stored skeletal weights, bone
+indices, palette correspondence, or skinning, and the reader decodes none of
+them. Their client meaning is under
+[skinning data in the client](#skinning-data-in-the-client). Unmapped usages
+and format/component combinations remain opaque as described
 under [vertex declaration metadata](#vertex-declaration-metadata).
 
 ENVD bodies and the remainder of MICT, including MINS HEAD node/mesh indexes
-and its mask-selector byte, remain opaque. The census found a leading
+and its mask-selector byte, remain opaque to the reader. The census found a leading
 big-endian word of 16 and a nonempty ASCII string terminated within the payload
 at that offset in all 84255 ENVD records. This does not close the conditional
 copy and allocation assumptions in
 `xivl-decomp:docs/resource/mesh-envelope-producer.md`, "Existing consumer join
-and name boundary" and "Exact surviving producer gap". No envelope name,
-bone/palette correspondence or skinning meaning is decoded. Other HEAD bytes,
+and name boundary" and "Exact surviving producer gap". The reader decodes no
+envelope name, bone/palette correspondence or skinning meaning. Other HEAD bytes,
 AABB leaf values, STMS header bytes `+0x0E/+0x0F`, STR text and RSID identifiers
 retain their opaque reports. Stored count metadata does not establish
 runtime admission, matrix selection, rendering or visibility.
@@ -394,3 +412,32 @@ meaning, skeletons, animation, client runtime use, or a WRB writer.
 The separate experimental [zone-project builder](../zone-project.md) uses the
 bounded OBJ importer with a compatible template. Its offline output does not
 change this reader's support status or establish client rendering acceptance.
+
+### Skinning data in the client
+
+`xivl-decomp:docs/resource/wrb-model-chunk-readers.md`, "Join from vertex to ENVD
+joint", records the following join. The reader does not perform it.
+
+- Native usage 15 (`TEXCOORD7`) holds four byte indices. Each index is the
+  ordinal of an ENVD entry in the same MESH.
+- Native usage 14 (`TEXCOORD6`) holds four byte weights, with 255 as one.
+- The client fills joint palette entry `i` from the joint name of ENVD entry `i`.
+
+INFERRED: the vertex shader uses the stream index to select the joint matrix of
+that ENVD entry.
+
+An ENVD payload also lists its own vertices and weights. Offsets are relative
+to the payload, and the u16 values are big-endian.
+
+| Payload offset | Meaning |
+|---|---|
+| `+0x00` | u16 offset of the joint name |
+| `+0x02` | u16 influence count `n` |
+| `+0x04` | u16 offset of `n` u16 vertex indices |
+| `+0x06` | u16 offset of `n` u8 weights |
+| `+0x08..+0x0D` | Repeats `+0x02..+0x07` |
+| `+0x0E` | u16, zero in the checked files |
+
+Only the name offset has a known client reader. The other ENVD fields come from
+file data. The indices and weights of all 63758 vertices matched these lists in
+the 107 sampled `client/chara` meshes.

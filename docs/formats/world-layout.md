@@ -139,7 +139,9 @@ the object-list entry count
 The exemplar's `0x15000036` gives 54 rows and 5376 entries. This is a payload
 word, distinct from the SEDB header's field of the same name. The `unknownB`
 word was `0x00020004` on all 287 layouts. Its `+0x0D` flags and `+0x0E` variant
-are described under [serialized binding inputs](#serialized-binding-inputs).
+are described under [serialized binding inputs](#serialized-binding-inputs). The
+client's relocation routines and their dispatcher read neither byte `+0x0C` nor
+byte `+0x0F`, as the same `xivl-decomp` section records.
 
 The root is the first object-list entry. On all 287 layouts, the entries
 after it equal the root's child array. All 496068 object-list entries
@@ -190,6 +192,11 @@ class node, 0x14 bytes; descriptors (4,0)(8,2)(16,0):
 +0x0C  u32 word                     meaning unresolved
 +0x10  u32 parent class reference
 ```
+
+The client takes the class ID from `+0x00` and tests a class path by comparing
+`+0x08` and following `+0x10`
+(`xivl-decomp:docs/resource/bgchip-model-binding.md`, "LYB relocation and
+attachment").
 
 For all 7568 class nodes, the parent reference is null or names a declared
 class node. Every node in each of the 7339 class-bearing types tested
@@ -297,6 +304,14 @@ instance. The record fields are in
 node: BG instance property". In the exemplar, 24 child descriptors of other
 classes also reference the type, with no traced reader.
 
+The same section shows that record `+0x14` references a list of `0x20`-byte
+placements and `+0x18` holds their count. When bit 5 of byte `+0x06` is set, the
+client builds one model matrix per placement from the translation at `+0x00` and
+three floats through each of the references at `+0x0C` and `+0x10`. The zone
+reader does not read this list or its count. It emits no object for a BGParts or
+BGChip base, so these placements are absent from its placement counts and from
+`export-zones` output.
+
 ## Fields consumed by the zone reader
 
 The [zone reader](../../src/formats/src/zone.rs) consumes the following
@@ -368,7 +383,7 @@ unit-tree child:
 group:
 +0x1C  u32    name string reference
 +0x28  u32    group ID
-+0x2C  u32    flags; bits 0 and 1 are read
++0x2C  u32    flags; bits 0 and 1 are read by the client
 
 BGPartsBaseObject and BGChipBaseObject:
 +0x14  u32    material-list reference
@@ -384,8 +399,8 @@ BGPartsBaseObject and BGChipBaseObject:
 DivideMapFolderObject:
 +0x10  u32    member-list reference (array of slot-node references)
 +0x14  u32    member count
-+0x30  f32[3] low box corner, inferred
-+0x40  f32[3] high box corner, inferred
++0x30  f32[3] low box corner
++0x40  f32[3] high box corner
 +0x50  u32    name-list reference (array of string references)
 +0x54  u32    name count
 
@@ -399,7 +414,9 @@ BlockLinkObject:
 ```
 
 Material entries are 12 bytes each; their first word is a key string
-reference. The folder and BG box interpretations are inferred.
+reference. The client derives a block's bounding box from the folder pair
+(`xivl-decomp:docs/resource/layout-block-activation.md`, "Folder registration").
+The BG box interpretation is inferred.
 The client uses LaySettings `+0x3C` as the manager radius, described under
 [field observations](#field-observations).
 
@@ -419,8 +436,12 @@ Both cite retail `ffxivgame.exe`, SHA-256
 | LYB payload | byte `+0x0E` | Relocation variant selector |
 | Node-type row | u32 `+0x08` | Extent count |
 | Class node | u32 `+0x00` | Creator lookup ID |
-| InstanceObject | byte `+0x14` | Bit 1 is tested before the manager's instance-creation call |
-| Instance child descriptor, 12 bytes | byte `+0x04` | Bit 2 supplies the child's initial setup admission input |
+| InstanceObject | reference `+0x10` | Property record of a direct BGParts or BGChip instance (`xivl-decomp:docs/resource/map-layout-open-fields.md`, "Nine-descriptor node: BG instance property") |
+| InstanceObject | byte `+0x14` | Bit 1 is tested before the manager's instance-creation call. The block placement route does not test it (`xivl-decomp:docs/resource/layout-block-activation.md`, "State-1 placement callback") |
+| InstanceObject | byte `+0x14` | Bits 0 and 2 supply the instance's own initial visible and setup admission inputs (`xivl-decomp:docs/resource/limsa-rain-presentation.md`, "Later Weather placement and VFX setup") |
+| Instance child descriptor, 12 bytes | reference `+0x00` | Property record of a matched BGParts or BGChip child (`map-layout-open-fields.md`, same section) |
+| Instance child descriptor | byte `+0x04` | Bit 0 supplies the child's initial visible input unless a parent flag has already cleared it |
+| Instance child descriptor | byte `+0x04` | Bit 2 supplies the child's initial setup admission input |
 | Instance child descriptor | u32 `+0x08` | Child ID compared with child-record `+0x1C` |
 | Child record, 48 bytes | reference `+0x18` | Child pointer read by the UnitTree creation path (`xivl-decomp:docs/resource/bgchip-model-binding.md`, "UnitTree child creation and admission source") |
 | Child record | u32 `+0x1C` | Child ID used by that comparison |
@@ -447,7 +468,8 @@ Binding inspection visits only nodes read by the existing placement walk
 and skips fields it cannot resolve, preserving the reader's acceptance.
 It does not dereference the reported BGChip key, mask the group byte,
 join descriptor IDs to placements, or change collision export.
-Other flag bits and descriptor bytes remain opaque.
+It reports the flag bytes whole and assigns no meaning to their bits. It does
+not decode either property reference.
 These fields establish serialized inputs to conditional consumers, without
 claiming layout selection, ownership, runtime setup, rendering or contact.
 
@@ -541,6 +563,15 @@ and has no fixed sibling step.
 the group admission check. That bit 1 marks a group that is absent by default is
 an inference.
 
+A named entry can override the bit 1 default.
+`xivl-decomp:docs/resource/layout-scheduler-clips.md`, "Layout request 0x0064C000",
+identifies the source of these entries as a layout request that carries a block
+name, a group name, and a flag. Flag 0 leaves the group's children out and any
+other value admits them. A scene operation and the s2c `0x00D9` map object path
+both reach that request. With an empty block name the request stores no entry and
+switches the whole layout. The group name is the string at group `+0x1C`. When it
+is empty, the client uses a name of the unit tree.
+
 On all 16148 BGParts/BGChip nodes, `+0x24` and `+0x2C` reference empty
 strings and `+0x28` is null. These fields have these common values:
 
@@ -572,7 +603,9 @@ nodes. Byte 3 (at `+0x0F`) has the distribution below. The word at `+0x10` is
 zero on all 541 nodes. `xivl-decomp:docs/resource/layout-shape-groups-and-flags.md`,
 "CollisionBox classification word", identifies `+0x0D` as the shape kind,
 `+0x0E` as the shape group, and the low three bits of `+0x0F` as shape
-descriptor bits. Byte `+0x0C` has no traced reader.
+descriptor bits. Byte `+0x0C` has no traced reader. The shape creator does not
+read the word at `+0x10` either
+(`xivl-decomp:docs/resource/layout-object-creators.md`, "CollisionBox").
 
 | Byte 3 | Nodes |
 |---|---:|
@@ -582,7 +615,22 @@ descriptor bits. Byte `+0x0C` has no traced reader.
 | `5` | 16 |
 | `6` | 113 |
 
-PositionMarker `+0x0C..+0x17` is zero on all 361 nodes.
+| Shape kind `+0x0D` | Client shape |
+|---|---|
+| `0` | Box |
+| `1` | Sphere |
+| `2` | Capsule |
+| `3` | Box with a thin Z extent |
+| `4` | Hemisphere |
+| Above `4` | None |
+
+The zone reader keeps the raw word and emits a unit box for every CollisionBox.
+It does not build the other client shapes.
+
+PositionMarker `+0x0C..+0x17` is zero on all 361 nodes. A marker's position is
+that of each placement that references it
+(`xivl-decomp:docs/resource/layout-named-points-and-instance-lookup.md`, "The marker
+object").
 ResourceReference `+0x0C` is zero on all 287 nodes. SharedFolder `+0x18`
 is null on all 102 nodes.
 
@@ -612,7 +660,7 @@ a marker-row name in 1335 observations.
 
 ## Graph cross-checks
 
-The inferred DivideMapFolder boxes are ordered on all 22113 nodes, and
+The DivideMapFolder boxes are ordered on all 22113 nodes, and
 the inferred BG boxes on all 16148 nodes: each low component is finite
 and no greater than its corresponding finite high component.
 
@@ -634,6 +682,10 @@ All 392915 Instance base references reach a class-bearing node:
 | `BaseObjects/VFX/VFXBaseObject` | 190 |
 | `RefObjects/UnitTree/UnitTreeObject` | 142918 |
 
+The client has no creator for the serialized `CubeMapBaseObject` class ID. That
+its nodes produce no runtime object is an inference
+(`xivl-decomp:docs/resource/layout-object-creators.md`, "CubeMap").
+
 All 38509 distinct BlockLink string-reference slots point to printable,
 non-empty strings. DivideMapFolder members (416059 distinct slots) and
 SharedFolder members (1723 distinct slots) reach an InstanceObject
@@ -651,18 +703,46 @@ There are 159 distinct LaySettings names. Names repeat across layouts,
 so a name does not identify one layout. DivideMapFolder name lists
 carry 123 distinct names.
 
+## Client use of classes outside the reader
+
+The zone reader does not decode these classes. The cited pages describe how the
+client reads them.
+
+| Class | Client reads | Source in `xivl-decomp` |
+|---|---|---|
+| `LightBaseObject` | Type, color, intensity, decay, cone, penumbra, radius, priority, `+0x20..+0x4B`, and byte `+0x10`, which gates `+0x48` | `docs/resource/zone-lighting-source-and-time-of-day.md`, "Node getters (V)" |
+| `LightSetObject` | Member list `+0x10` and count `+0x14` | `docs/resource/layout-object-creators.md`, "Light and LightSet" |
+| `EnvironmentMapDrawEnvObject` | Builds the runtime cube map object | `docs/resource/layout-object-creators.md`, "CubeMap" |
+| `DrawEnvObject` | Cube map reference `+0x28`. The fog, light set, and ScreenEnv references at `+0x20`, `+0x24`, and `+0x30` are identified from the files | `docs/resource/zone-lighting-source-and-time-of-day.md`, "Cube object reference" and "DrawEnv node references" |
+| `WindBaseObject` | Entry list `+0x14`, count `+0x18`, fallbacks `+0x20` and `+0x24` | `docs/resource/layout-object-creators.md`, "Wind" |
+| `SEBaseObject` | Sound record `+0x1C`, type byte `+0x20`, bit 0 of byte `+0x21` | `docs/resource/layout-sound-objects.md`, "SE base object" |
+| `TimeLineBaseObject` | Scheduler blob `+0x14`, size `+0x18`, property reference `+0x1C` | `docs/resource/timeline-scb-resource-binding.md`, "Attached source and cache lookup", and `docs/resource/timeline-weather-condition.md`, "Entry and record-view boundary" |
+| `TriggerBoxBaseObject` | Shape kind `+0x0D`, flag bits `+0x0E` | `docs/event/trigger-box-volume-and-producer.md`, "Volume" |
+| `BlockLinkObject` | Block names `+0x10` and count `+0x14` | `docs/resource/layout-object-creators.md`, "BlockLink" |
+
+`xivl-decomp:docs/resource/layout-scheduler-clips.md`, "Installed use", lists the
+clip classes held by the timeline schedulers. The definition walk has no branch
+for `ResourceReferenceObject` or `TargetViewerSettingsObject`. That the client
+does not consume them is an inference
+(`xivl-decomp:docs/resource/layout-object-creators.md`, "Classes with no reader").
+
 ## Open questions
 
-- The authored meaning of resource-row `+0x18`, and the other relocation
-  bits and bytes in payload `+0x0C..+0x0F`.
+- The authored meaning of resource-row `+0x18`, payload bytes `+0x0C` and
+  `+0x0F`, and the other bits of payload `+0x0D`.
+- Class node `+0x04` and `+0x0C`.
 - Property-record bytes `+0x07` and `+0x2C` and strings `+0x08` and `+0x0C` of
   the nine-descriptor `0x30` node type.
+- BG placement entry bytes `+0x14..+0x1F`, which the client's placement loop does
+  not read.
 - BG `+0x39` bit 3 and the bits and bytes without an accessor.
-- Attribute `+0x29..+0x2B`, other InstanceObject and descriptor flag bits,
-  and descriptor IDs without a direct UnitTree child match.
+- Attribute `+0x29..+0x2B`, InstanceObject `+0x14` bits above 2, descriptor
+  `+0x04` bit 1 and bits above 2, and descriptor IDs without a direct UnitTree
+  child match.
 - CollisionBox classification byte `+0x0C`.
-- The source of the named entries that can admit a group with `+0x2C` bit 1.
+- Whether an installed unit-tree group has the three-byte name that the s2c
+  `0x00D9` path can pass.
 - The fourth transform pool lane.
 - Declared extent overlaps.
-- Undecoded light, sound, VFX, timeline, trigger, cube-map, and environment
-  classes.
+- Fields of the light, sound, VFX, timeline, trigger, camera, and environment
+  classes that the pages cited above do not cover.

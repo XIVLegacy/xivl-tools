@@ -50,7 +50,9 @@ The longest measured strings were 24 and 20 bytes respectively. Every
 string index was in range. DAT blocks passed the hierarchy range and self
 ordinal checks. In the client tree, 480 blocks failed at least one of
 those checks. The reader refuses such indices instead of resolving them
-against another skeleton. Primary name indices need not be unique.
+against another skeleton. The client gives them a
+[merged-array meaning](#embedded-blocks-in-the-client). Primary name indices
+need not be unique.
 
 CLI inspection replayed every selected full resource:
 
@@ -116,7 +118,7 @@ Accepted RES headers are 0x30 or 0x40 bytes, with the directory at 0x40.
 | Offset from B | Width | Reader contract |
 |---|---:|---|
 | 0x00 | 8 | Exact `SEDBSKL ` tag |
-| 0x08 | 4 | Scalar 7000; its purpose is unresolved |
+| 0x08 | 4 | Scalar 7000. The native gate reads it as a minimum, and no name is established |
 | 0x0c | 1 | Zero; the conversion path is refused |
 | 0x0e | 2 | Header size 0x30 |
 | 0x10 | 4 | Equals the entire selected extent |
@@ -135,7 +137,8 @@ apply a text encoding or infer a truncation rule from the native scan.
 | Record offset | Width | Decoded field |
 |---|---:|---|
 | 0x00 | 4 | Primary name index |
-| 0x04, 0x08 | 4 each | Auxiliary string indices, purposes unresolved |
+| 0x04 | 4 | Auxiliary string index, the [node type name](#client-meaning-of-opaque-record-bytes) in the client |
+| 0x08 | 4 | Auxiliary string index, a second name in the client |
 | 0x38 | 4 | Parent record index |
 | 0x3c | 4 | First-child record index |
 | 0x40 | 4 | Next-sibling record index |
@@ -154,9 +157,68 @@ digests. It never prints names or transform bytes.
 This is a framing reader, not an owned bone-transform model. Unknown
 header bytes, extended words at 0x3c and 0x40, directory word 0x4c,
 record bytes `[0x0c,0x38)` and `[0x48,0xb0)`, and post-pool slack remain
-opaque. String encoding, auxiliary index purposes, hierarchy ordering,
-child and sibling cycles, and parent-to-child-chain consistency are outside
-validation. The reader checks parent chains but does not resolve ownership.
+opaque to the reader. String encoding, auxiliary string values, hierarchy
+ordering, child and sibling cycles, and parent-to-child-chain consistency are
+outside validation. The reader checks parent chains but does not resolve ownership.
+
+### Client meaning of opaque record bytes
+
+The reader reports none of the following values. The client meaning follows
+`xivl-decomp:docs/resource/skeleton-record-and-cib-blocks.md`, "Record fields".
+
+| Record offset | Type | Client use |
+|---|---|---|
+| 0x0c | dword | Low 17 bits are copied to the joint, meaning not established |
+| 0x10 | 3 float32 | Rest translation |
+| 0x1c | 4 float32 | Rest rotation, in the encoding selected by flag bit 1 |
+| 0x2c | 3 float32 | Rest scale |
+| 0x48 | flags | Bits 0, 1, and 4 are described below. The meaning of bit 3 is not established |
+| 0x4c | dword | Low 10 bits are copied to the joint. INFERRED: a body part group, with no consumer found |
+| 0x50 | dword | Compared with 1 by its getter, with no consumer found |
+| 0x54 | float32 | No consumer found |
+| 0x58 | 16 float32 | No consumer found. INFERRED: the size fits a serialized matrix, with its meaning not established |
+| 0x98 | 6 float32 | No consumer found |
+
+With flag bit 1 set, the rotation is a quaternion in `x, y, z, w` order. With
+the bit clear, the first three floats are X, Y, and Z angles in radians, combined
+as `qZ * qY * qX`. Bit 0 separates the primary skeleton from embedded ones. Bit 4
+in any record sets a flag on the whole skeleton.
+
+The same page's "Installed skeleton check" covers 16429 records under
+`client/chara`. Bit 1 is set in all of them, and every field from 0x50 to the
+record end is zero. The constructor calculates each inverse matrix from the
+joint's first output matrix and takes none from the record.
+
+The string at 0x04 selects a node type code for `NullNode`, `JointRootNode`,
+`JointEffectorNode`, `MODEL`, `LightNode`, or any other text. No reader of that
+code was found. The client compares names as NUL-terminated bytes, without
+character conversion.
+
+### Embedded blocks in the client
+
+`xivl-decomp:docs/resource/skeleton-embedded-container-parents.md`, "Parent
+getter and runtime index" and "Container order and running offset", records how
+the client merges several SKL blocks into one joint array. The primary block, whose
+first record has flag bit 0 clear, comes first. A parent dword is resolved as:
+
+| Parent dword | Merged joint index |
+|---|---|
+| Bit 31 set, not `0xffffffff` | Low 16 bits, as an absolute index |
+| Bit 31 clear | Dword plus the record counts of all preceding blocks |
+
+The value `0xffffffff` in the primary block means no parent. In a later block the
+code would resolve it to the last joint of the preceding blocks, but no checked
+embedded block contains it.
+
+First-child and next-sibling values in the embedded blocks measured under
+`client/chara/pc/c001` are `0xffffffff` or merged-array indices without the bit 31
+flag. The skeleton constructor does not read those two fields.
+
+In the checked files, primary and embedded blocks are in separate files. An embedded block
+therefore cannot be resolved from its own resource, and the reader refuses
+its out-of-range indices.
+
+### Refusal boundaries
 
 The native scalar gate accepts at least 7000, but only 7000 is established
 by the census. Other scalars, conversion byte values, header sizes,
@@ -181,8 +243,8 @@ uses `invalid-chunk-length`, an extent mismatch uses
 `unexpected-end-of-input` at that string's start. Outer container errors
 retain their existing kinds and offsets.
 
-Transform translation, rotation, scale, matrices, inverse binds,
-coordinate space, handedness, and units are unresolved. Mesh skin
+The reader decodes no transform. Coordinate space, handedness, and length
+units are unresolved. Mesh skin
 palettes, weights, joint selection, animation channels, actions, timing,
 frame rates, interpolation, defaults, and live rendering parity remain
 outside the read claim. JSON inspection is a report and establishes no

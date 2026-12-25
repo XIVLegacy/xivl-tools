@@ -6,8 +6,7 @@ canonical promoted finding is:
 
 - `xivl-decomp:docs/resource/gtex-pwib-loader.md` at commit
   `eec7a84053cd5d3707e56b45446e4c7b71bf2b84`.
-- `xivl-decomp:docs/resource/gtex-pwib-loader.md`, "GTEX index 22", at
-  commit `6cde38cab4d4ee97190968a27b85d1baa9f61b5c`.
+- `xivl-decomp:docs/resource/gtex-pwib-loader.md`, "GTEX index 22".
 
 The source that identifies both tags as file-type resources rather than
 PackRead chunks remains:
@@ -42,8 +41,10 @@ per pixel), index 22 -> `D3DFMT_A4R4G4B4` (numeric 26, 16 bits per pixel),
 index 24 -> `D3DFMT_DXT1` (`0x31545844`, 8 bytes per 4 by 4 block), and
 index 26 -> `D3DFMT_DXT5` (`0x35545844`, 16 bytes per block). For index 22,
 the client's creation and upload paths pass table value 26 to D3DX; its
-metadata record supplies 16 bits per pixel and no block format, and carries
-a conflicting `R5G5B5A1` label that the numeric format does not follow. The
+metadata record supplies 16 bits per pixel and no block format. Its label is
+`A4R4G4B4`, which agrees with the numeric format. The adjacent `R5G5B5A1` label
+belongs to index 23, which has no API format
+(`xivl-decomp:docs/resource/wrb-model-chunk-readers.md`, "GTEX formats"). The
 retail bitmap font atlases use index 22; see the
 [bitmap font container](fdt.md#texture-payloads).
 Linear size is `width * height * bitsPerPixel / 8`; block size is

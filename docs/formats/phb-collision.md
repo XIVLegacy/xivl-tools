@@ -55,7 +55,7 @@ three positions in `f64`. Leaves hold one to four references. Bounds round
 outward using separate `f32` subtraction, multiplication by 32768, division by
 the extent, and addition of 16384. TBC geometry margins come from the template.
 An `f64` endpoint check prevents an `f32` rounding step from contracting a bound.
-The SEDB prefix, GBD profile word, reserved header words, fourth float lanes,
+The SEDB prefix, GBD grid dimension, reserved header words, fourth float lanes,
 and trailer are retained while tables, chunks, and geometry are reallocated.
 
 `xivl_formats::phb_tree::validate_phb_tree(bytes)` independently reads the
@@ -122,14 +122,14 @@ Offsets in this table are relative to the GBD chunk at file `0xC0`:
 | Offset | Accepted field or range |
 |---|---|
 | `+0x08` | Payload end `0x400`, followed by the retained 16-byte trailer |
-| `+0x10` | Observed profile word `1` |
+| `+0x10` | Grid dimension `1` |
 | `+0x14/+0x18`, `+0x1C/+0x20`, `+0x24/+0x28` | Retained offset/size pairs `0x80/0x80`, `0x100/0x80`, `0x180/0x80` |
 | `+0x2C/+0x30/+0x34` | TBC offset `0x200`, extent `0xF0`, count `1` |
 | `+0x38/+0x3C` | Vertex offset `0x380` and count |
 | `+0x40/+0x50` | Minimum/maximum bounds, three little-endian floats each |
 | `+0x60/+0x64` | Triangle offset `0x300` and count |
 | `+0x68` | Bitwise AND of the surfaces in the low halfword, bitwise OR in the high halfword |
-| `+0x6C` | Zero in the accepted profile |
+| `+0x6C` | Tail directory entry count, zero in the accepted profile |
 | `+0x70/+0x74/+0x78` | Empty tail offsets, each `0x400` |
 | `+0x300` | Eight-byte triangle records: three `u16` indices and one `u16` surface |
 | `+0x380` | Twelve-byte vertices: three little-endian floats |
@@ -343,6 +343,11 @@ The same page, "Winding and normals", shows that line and radius queries hit
 both triangle faces. Winding sets the sign of the reported normal. The normal
 rule of the box overlap path is unknown. These are static results.
 
+The character proxy also gathers capsule contacts, whose normal follows the
+winding. `xivl-decomp:docs/actor/capsule-contact-generators.md`, "Sidedness",
+infers that steep mesh faces block that movement from the front side only. The
+winding of the shipped zone meshes was not checked against that rule.
+
 ### Surface aggregates
 
 Each GBD, TBC and TBD aggregate holds the bitwise AND of its member surface
@@ -470,7 +475,9 @@ established.
 Evidence tier: verified static consumers establish that GBD `+0x10` is the
 grid dimension `n`, rather than the number of cells. Dimension eight therefore
 has 512 cells. GBD `+0x14` addresses `n^3` `u32` bucket offsets; each offset is
-in `u16` units into the list at GBD `+0x1C`. A list contains TBC IDs followed by
+in `u16` units into the list at GBD `+0x1C`. The cell index is `x + n*y + n*n*z`
+(`xivl-decomp:docs/resource/phb-branching-tree.md`, "Grid buckets and triangle
+references"). A list contains TBC IDs followed by
 `0xFFFF`. The selected consumer uses a 64-byte visited bitset, so IDs must be
 below both the TBC count and 512.
 
@@ -521,9 +528,16 @@ identifies the tails as a directory. GBD `+0x6C` is its `u16` entry count.
 GBD `+0x70` addresses a `u16` id table and GBD `+0x78` a `u32` block-offset
 table. The block with id `0x1E` holds named attributes, including the
 per-triangle `RaptureAttribute` array. The filtered query paths do not read the
-tail. No reader of GBD `+0x74` was found. That its table holds block sizes is an
-inference from one exemplar. The exact generation criterion, the remaining tail
-semantics and the requirements of other consumers remain unknown.
+tail. No reader of GBD `+0x74` was found.
+
+`xivl-decomp:docs/resource/footstep-detector-and-ground-material.md`, "Ground
+material", measures the tails of the install. All 4201 nonempty tails hold the
+single id `0x1E` and a `RaptureAttribute` array of one `u16` per triangle. On all
+4201 the dword addressed by GBD `+0x74` equals the size of that block. That the
+table holds block sizes is an inference from these values. The footstep path
+reads the array as a per-triangle attribute. Why the other 1002 resources have no
+tail, the remaining tail semantics and the requirements of other consumers remain
+unknown.
 
 ## Branching writer specification
 
@@ -611,7 +625,7 @@ does not enlarge those global index fields.
    TBC-descriptor tables and both TBC TBD tables. Use checked arithmetic and
    re-read the finished file with a tree validator. `parse_phb` only extracts
    geometry and cannot validate these tree obligations.
-9. Retain the explicit template's SEDB prefix, GBD profile word, reserved
+9. Retain the explicit template's SEDB prefix, GBD grid dimension, reserved
    header words and 16-byte trailer. Rebuild the three prefix allocations,
    adjacent TBC chunks, geometry allocations and their offsets without
    overlap. For one TBD per TBC, keep its tables at `+0x50/+0x60` and TBD at
@@ -700,7 +714,7 @@ full-city walking acceptance remain separate requirements. The writer does
 not modify a layout, installed client, or prototype package.
 
 Remaining format questions include the exact retail split heuristic, the
-generation criterion of optional tails, the role of GBD `+0x74`, and the
+generation criterion of optional tails, any reader of GBD `+0x74`, and the
 meaning of surface bits 2 and above. Remaining client questions are PHB binding
 and placement, live confirmation of the static surface mask and winding
 results, and the floor, wall, and stair behavior listed above. Retaining
