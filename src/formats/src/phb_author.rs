@@ -4,6 +4,7 @@
 //! `docs/formats/phb-collision.md`. Client walking acceptance is separate.
 
 use crate::error::{ErrorKind, FormatError, Result};
+use crate::phb_tree::surface_aggregate;
 use crate::zone::Vec3;
 
 const GBD: usize = 0xc0;
@@ -34,11 +35,7 @@ pub fn author_phb(template: &[u8], geometry: &CollisionGeometry) -> Result<Vec<u
     put_u32(&mut output, GBD + 0x3c, geometry.vertices.len() as u32);
     put_u32(&mut output, GBD + 0x64, u32::from(triangle_count));
     put_u32(&mut output, TBD + 0x14, u32::from(triangle_count));
-    let mut surface_min = u16::MAX;
-    let mut surface_max = 0;
     for (index, triangle) in geometry.triangles.iter().enumerate() {
-        surface_min = surface_min.min(triangle.surface);
-        surface_max = surface_max.max(triangle.surface);
         for (lane, value) in triangle
             .indices
             .into_iter()
@@ -49,7 +46,7 @@ pub fn author_phb(template: &[u8], geometry: &CollisionGeometry) -> Result<Vec<u
         }
         put_u16(&mut output, REFS + index * 2, index as u16);
     }
-    let aggregate = u32::from(surface_min) | (u32::from(surface_max) << 16);
+    let aggregate = surface_aggregate(geometry.triangles.iter().map(|t| t.surface));
     for at in [GBD + 0x68, TBC + 0x3c, TBD + 0x40] {
         put_u32(&mut output, at, aggregate);
     }
@@ -176,18 +173,11 @@ fn group_bounds(geometry: &CollisionGeometry, ids: &[u16]) -> (Vec3, Vec3) {
     (vector(min), vector(max))
 }
 
-fn surface_aggregate(geometry: &CollisionGeometry, ids: &[u16]) -> u32 {
-    let low = ids
-        .iter()
-        .map(|&i| geometry.triangles[usize::from(i)].surface)
-        .min()
-        .unwrap();
-    let high = ids
-        .iter()
-        .map(|&i| geometry.triangles[usize::from(i)].surface)
-        .max()
-        .unwrap();
-    u32::from(low) | (u32::from(high) << 16)
+fn group_aggregate(geometry: &CollisionGeometry, ids: &[u16]) -> u32 {
+    surface_aggregate(
+        ids.iter()
+            .map(|&i| geometry.triangles[usize::from(i)].surface),
+    )
 }
 
 fn node_coordinate(value: f32, min: f32, max: f32, upper: bool) -> Result<u16> {
@@ -312,7 +302,7 @@ pub fn author_phb_branching_with_capacity(
     let mut ids = (0..geometry.triangles.len())
         .map(|i| checked_u16(i, i))
         .collect::<Result<Vec<_>>>()?;
-    let global_aggregate = surface_aggregate(geometry, &ids);
+    let global_aggregate = group_aggregate(geometry, &ids);
     let mut trees = Vec::new();
     for group in ids.chunks_mut(capacity) {
         let b = group_bounds(geometry, group);
@@ -322,7 +312,7 @@ pub fn author_phb_branching_with_capacity(
             max,
             nodes: Vec::new(),
             references: Vec::new(),
-            aggregate: surface_aggregate(geometry, group),
+            aggregate: group_aggregate(geometry, group),
             extent: 0,
         };
         build_nodes(geometry, group, &mut tree)?;
@@ -564,18 +554,10 @@ impl SingleLeaf {
                 "PHB leaf references must cover each triangle exactly once",
             ));
         }
-        let min_surface = *hull
-            .surfaces
-            .iter()
-            .min()
-            .expect("nonempty template triangles");
-        let max_surface = *hull
-            .surfaces
-            .iter()
-            .max()
-            .expect("nonempty template triangles");
+        // parse_phb widens each stored u16 surface to u32.
+        let aggregate = surface_aggregate(hull.surfaces.iter().map(|&s| s as u16));
         for at in [GBD + 0x68, TBC + 0x3c, TBD + 0x40] {
-            require_u32(template, at, min_surface | (max_surface << 16))?;
+            require_u32(template, at, aggregate)?;
         }
         let source_bounds = (hull.decoded_min, hull.decoded_max);
         for offset in [GBD + 0x40, TBC + 0x10, TBD + 0x20] {
@@ -1138,7 +1120,11 @@ mod tests {
 
     #[test]
     fn serializes_floor_wall_and_stairs_with_exact_geometry_and_surfaces() {
-        for geometry in [floor(), wall(), stairs()] {
+        for (geometry, aggregate) in [
+            (floor(), 0x0007_0000),
+            (wall(), 0x0005_0004),
+            (stairs(), 0x0007_0000),
+        ] {
             let source = template();
             let original = source.clone();
             let output = author_phb(&source, &geometry).unwrap();
@@ -1198,21 +1184,37 @@ mod tests {
                     assert!(node_min <= value && value <= node_max);
                 }
             }
-            let surface_min = *hull.surfaces.iter().min().unwrap();
-            let surface_max = *hull.surfaces.iter().max().unwrap();
-            assert_eq!(
-                read_u32(&output, GBD + 0x68).unwrap(),
-                surface_min | (surface_max << 16)
-            );
-            assert_eq!(
-                read_u32(&output, TBC + 0x3c).unwrap(),
-                surface_min | (surface_max << 16)
-            );
-            assert_eq!(
-                read_u32(&output, TBD + 0x40).unwrap(),
-                surface_min | (surface_max << 16)
-            );
+            for at in [GBD + 0x68, TBC + 0x3c, TBD + 0x40] {
+                assert_eq!(read_u32(&output, at).unwrap(), aggregate);
+            }
             assert_eq!(SingleLeaf::parse(&output).unwrap().vertex_capacity, 10);
+        }
+    }
+
+    #[test]
+    fn surface_aggregates_are_bitwise_and_or() {
+        let mut geometry = floor();
+        for (triangle, surface) in geometry.triangles.iter_mut().zip([1, 2]) {
+            triangle.surface = surface;
+        }
+        let output = author_phb(&template(), &geometry).unwrap();
+        for at in [GBD + 0x68, TBC + 0x3c, TBD + 0x40] {
+            assert_eq!(&output[at..at + 4], &[0, 0, 3, 0]);
+        }
+
+        // Two trees with separate groups, so chunk and global words differ.
+        geometry = stairs();
+        for (triangle, surface) in geometry.triangles.iter_mut().zip([1, 2, 5, 6]) {
+            triangle.surface = surface;
+        }
+        let output = author_phb_branching_with_capacity(&template(), &geometry, 2).unwrap();
+        assert_eq!(&output[GBD + 0x68..GBD + 0x6c], &[0, 0, 7, 0]);
+        let first = GBD + read_u32(&output, GBD + 0x2c).unwrap() as usize;
+        let second = first + read_u32(&output, first + 0xc).unwrap() as usize;
+        for (tbc, expected) in [(first, [0, 0, 3, 0]), (second, [4, 0, 7, 0])] {
+            for at in [tbc + 0x3c, tbc + 0x70 + 0x40] {
+                assert_eq!(&output[at..at + 4], &expected);
+            }
         }
     }
 

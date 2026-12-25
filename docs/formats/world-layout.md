@@ -58,7 +58,7 @@ Offsets here are relative to each row.
 +0x00  char[16] name        resource key or marker name
 +0x10  char[4]  typeTag     empty for marker rows
 +0x14  u32      resourceId  zero for marker rows
-+0x18  u32      unknown     meaning unresolved
++0x18  u32      unknown     not read by the client row reader
 +0x1C  u32      reserved    zero on all rows
 ```
 
@@ -70,6 +70,10 @@ All 1622 marker rows have an empty tag, resource id 0, and zeros at
 | `2` | 13963 |
 | `0x102` | 35548 |
 | `0x302` | 733 |
+
+The client row reader neither reads nor keeps `+0x18` or `+0x1C`
+(`xivl-decomp:docs/resource/map-layout-open-fields.md`, "Resource row
+`+0x18`"). The authored meaning of the three values is unknown.
 
 The tag and referenced SEDB subtype agree with this table. Nine tags are
 their subtype reversed, ignoring case. `brt` names a RES container.
@@ -122,18 +126,20 @@ References are payload-relative `u32` values. Zero is null.
 ```text
 +0x00  char[4] tag                  "lyb", zero-padded
 +0x04  u32     size                 equals SEDB totalSize on all 287
-+0x08  u32     unknownA             varies per layout; meaning unresolved
++0x08  u32     unknownA             two u16 counts, described below
 +0x0C  u32     unknownB             includes +0x0D flags / +0x0E variant
 +0x10  u32     nodeTypeTableOffset  start of node-type rows
 +0x14  u32     objectListOffset     0x18 on all 287
 +0x18  u32[]   object list          ends at nodeTypeTableOffset
 ```
 
-The exemplar's payload `unknownA` is `0x15000036`. This is a payload
-word, distinct from the SEDB header's field of the same name.
-The `unknownB` word was `0x00020004` on all 287 layouts. Its `+0x0D`
-flags and `+0x0E` variant are described under
-[serialized binding inputs](#serialized-binding-inputs).
+The low `u16` of `unknownA` is the node-type row count and the high `u16` is
+the object-list entry count
+(`xivl-decomp:docs/resource/map-layout-open-fields.md`, "lyb payload `+0x08`").
+The exemplar's `0x15000036` gives 54 rows and 5376 entries. This is a payload
+word, distinct from the SEDB header's field of the same name. The `unknownB`
+word was `0x00020004` on all 287 layouts. Its `+0x0D` flags and `+0x0E` variant
+are described under [serialized binding inputs](#serialized-binding-inputs).
 
 The root is the first object-list entry. On all 287 layouts, the entries
 after it equal the root's child array. All 496068 object-list entries
@@ -285,7 +291,11 @@ All 2053 groups reached from unit trees use the five-descriptor group
 shape. A separate `0x30`-wide node type has the nine-descriptor set
 `(0,0)(8,2)(0xC,2)(0x10,2)(0x14,0)(0x1C,2)(0x20,2)(0x24,2)(0x28,2)`.
 It holds 117124 nodes in 154 layouts. No group reached from a unit tree
-uses that declaration. Its meaning is unresolved.
+uses that declaration. The node is the property record of a BGParts or BGChip
+instance. The record fields are in
+`xivl-decomp:docs/resource/map-layout-open-fields.md`, "Nine-descriptor
+node: BG instance property". In the exemplar, 24 child descriptors of other
+classes also reference the type, with no traced reader.
 
 ## Fields consumed by the zone reader
 
@@ -345,7 +355,7 @@ AttributeBaseObject:
 +0x24  u32    resource-key string reference
 
 CollisionBoxBaseObject:
-+0x0C  u32    classification word; byte meanings unresolved
++0x0C  u32    classification word; bytes described under field observations
 ```
 
 The census observes these additional fields, which the zone reader does
@@ -357,13 +367,17 @@ unit-tree child:
 
 group:
 +0x1C  u32    name string reference
-+0x28  u32    word; meaning unresolved
-+0x2C  u32    word; meaning unresolved
++0x28  u32    group ID
++0x2C  u32    flags; bits 0 and 1 are read
 
 BGPartsBaseObject and BGChipBaseObject:
 +0x14  u32    material-list reference
 +0x18  u32    material count
 +0x20  u32    resource-key string reference
++0x30  f32    near visibility range
++0x34  f32    far visibility range
++0x38  u8     draw layer selector
++0x39  u8     flags
 +0x3C  f32[3] low box corner, inferred
 +0x48  f32[3] high box corner, inferred
 
@@ -385,8 +399,9 @@ BlockLinkObject:
 ```
 
 Material entries are 12 bytes each; their first word is a key string
-reference. The folder and BG box interpretations are inferred or unresolved.
-No extent meaning is assigned to LaySettings `+0x3C` here.
+reference. The folder and BG box interpretations are inferred.
+The client uses LaySettings `+0x3C` as the manager radius, described under
+[field observations](#field-observations).
 
 ## Serialized binding inputs
 
@@ -503,8 +518,9 @@ preserves all other layout bytes and does not provide a general serializer.
 
 ## Field observations
 
-LaySettings `+0x3C`, interpreted as `f32`, has this distribution. Its
-meaning is unresolved.
+LaySettings `+0x3C` is the `f32` manager radius, which the client multiplies
+by a scene scale (`xivl-decomp:docs/resource/layout-block-residency.md`, "Radius
+scale"). It has this distribution:
 
 | Value | Nodes |
 |---|---:|
@@ -518,16 +534,29 @@ meaning is unresolved.
 | `320.0` | 8 |
 
 Group `+0x2C` is zero on 2023 nodes and 2 on 30. Group `+0x28` varies
-and has no fixed sibling step. Both meanings are unresolved.
+and has no fixed sibling step.
+`xivl-decomp:docs/resource/map-layout-open-fields.md`, "Group `+0x28` and
+`+0x2C`", identifies `+0x28` as the group ID used by a lookup. A set bit 0 of
+`+0x2C` clears the initial visibility byte of the direct children. Bit 1 feeds
+the group admission check. That bit 1 marks a group that is absent by default is
+an inference.
 
 On all 16148 BGParts/BGChip nodes, `+0x24` and `+0x2C` reference empty
-strings and `+0x28` is null. The following words have unresolved meanings:
+strings and `+0x28` is null. These fields have these common values:
 
 | Field | Observed value | Nodes |
 |---|---|---:|
 | BG `+0x30` | `0` | 15561 |
 | BG `+0x34` | `0` | 8643 |
-| BG `+0x38` | `0x100` | 10713 |
+| BG `+0x38` word | `0x100` | 10713 |
+
+`xivl-decomp:docs/resource/map-layout-open-fields.md`, "BG node
+`+0x30..+0x3B`", identifies `+0x30` and `+0x34` as near and far visibility
+ranges. The client replaces a value that is zero or less, or above a limit, with
+that limit. Byte `+0x38` selects the draw layer. Byte `+0x39` holds flags: bit 0
+gates the box read and bit 1 is a cull bit. No caller was found for the bit 3
+accessor. The other bits and bytes `+0x3A` and `+0x3B` have no identified
+accessor.
 
 Attribute `+0x0C..+0x23` is zero on all 9938 nodes. Its `+0x28` word
 has these values; only the low byte's shape-group input role is established:
@@ -539,8 +568,11 @@ has these values; only the low byte's shape-group input role is established:
 | `2` | 321 |
 
 CollisionBox classification byte 2 (at `+0x0E`) is `0x02` on all 541
-nodes. Byte 3 (at `+0x0F`) has this distribution; the classification byte
-meanings are unresolved. The word at `+0x10` is zero on all 541 nodes.
+nodes. Byte 3 (at `+0x0F`) has the distribution below. The word at `+0x10` is
+zero on all 541 nodes. `xivl-decomp:docs/resource/layout-shape-groups-and-flags.md`,
+"CollisionBox classification word", identifies `+0x0D` as the shape kind,
+`+0x0E` as the shape group, and the low three bits of `+0x0F` as shape
+descriptor bits. Byte `+0x0C` has no traced reader.
 
 | Byte 3 | Nodes |
 |---|---:|
@@ -621,15 +653,15 @@ carry 123 distinct names.
 
 ## Open questions
 
-- Resource-row `+0x18`, payload `lyb unknownA`, and the other relocation
+- The authored meaning of resource-row `+0x18`, and the other relocation
   bits and bytes in payload `+0x0C..+0x0F`.
-- The nine-descriptor `0x30` node type.
-- LaySettings `+0x3C`.
-- BG `+0x30`, `+0x34`, and `+0x38`.
+- Property-record bytes `+0x07` and `+0x2C` and strings `+0x08` and `+0x0C` of
+  the nine-descriptor `0x30` node type.
+- BG `+0x39` bit 3 and the bits and bytes without an accessor.
 - Attribute `+0x29..+0x2B`, other InstanceObject and descriptor flag bits,
   and descriptor IDs without a direct UnitTree child match.
-- CollisionBox classification bytes.
-- Group `+0x28` and `+0x2C`.
+- CollisionBox classification byte `+0x0C`.
+- The source of the named entries that can admit a group with `+0x2C` bit 1.
 - The fourth transform pool lane.
 - Declared extent overlaps.
 - Undecoded light, sound, VFX, timeline, trigger, cube-map, and environment

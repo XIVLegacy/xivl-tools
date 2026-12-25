@@ -61,8 +61,9 @@ and trailer are retained while tables, chunks, and geometry are reallocated.
 `xivl_formats::phb_tree::validate_phb_tree(bytes)` independently reads the
 finished resource and returns `PhbTreeReport`. It checks nested allocations,
 binary topology, references, aggregates, bounds, buckets, and terminal records.
-It also accepts retail grid and tail layouts, allowing wider surface ranges
-and the measured 0.001 world-unit float-box excursion. Integer node coverage
+Each surface aggregate must equal the [AND/OR rule](#surface-aggregates).
+It also accepts retail grid and tail layouts, and allows the measured 0.001
+world-unit float-box excursion. Integer node coverage
 uses the client query biases of 16383 and 16385 with clamping to 0..65535.5
 before truncation. `PhbTreeReport::candidates(min, max)` returns conservative
 triangle IDs in traversal order without surface filtering. It visits all
@@ -127,7 +128,7 @@ Offsets in this table are relative to the GBD chunk at file `0xC0`:
 | `+0x38/+0x3C` | Vertex offset `0x380` and count |
 | `+0x40/+0x50` | Minimum/maximum bounds, three little-endian floats each |
 | `+0x60/+0x64` | Triangle offset `0x300` and count |
-| `+0x68` | Exact lowest/highest surfaces in the low/high halfwords for this profile |
+| `+0x68` | Bitwise AND of the surfaces in the low halfword, bitwise OR in the high halfword |
 | `+0x6C` | Zero in the accepted profile |
 | `+0x70/+0x74/+0x78` | Empty tail offsets, each `0x400` |
 | `+0x300` | Eight-byte triangle records: three `u16` indices and one `u16` surface |
@@ -136,7 +137,8 @@ Offsets in this table are relative to the GBD chunk at file `0xC0`:
 The mixed-surface retail resource `data/89/A7/00/21.DAT` has triangle surface
 words `5, 5, 4, 4` and aggregate field `0x00050004`. The census also includes
 one aggregate value `0x00780078`. These establish raw storage, without
-establishing material names or movement behavior for every surface value.
+establishing material names. The [surface filter](#surface-filter-and-winding)
+section covers the bits that client queries test.
 The mixed-surface input SHA-256 is
 `8d6bdf960e825e0b0ecf354f5c6bb04b94c73cf2204ef478a78b27530c95fbd3`.
 
@@ -146,7 +148,7 @@ record, and a `u16` triangle-reference list at TBD `+0x70`, inside its retained
 128-byte allocation. Its bounds are at TBD `+0x20/+0x30`; TBC bounds are at
 TBC `+0x10/+0x20`. The fourth float lanes are retained.
 
-TBC `+0x3C` and TBD `+0x40` carry their own packed minimum/maximum surface
+TBC `+0x3C` and TBD `+0x40` carry their own packed AND/OR surface
 aggregates. Comparing the identical geometry in `data/7E/B5/00/10.DAT` and
 `data/7E/B5/00/11.DAT` isolates only these three aggregate fields and the two
 triangle surface words as changed binary fields. The latter input SHA-256 is
@@ -198,13 +200,13 @@ equal to `0x48`. `PHB.GBD` began at file `0xC0`, and file size equaled
 
 | Field or relation | Install observation |
 |---|---|
-| `+0x0C` | `0x212` on all 5203 |
+| `+0x0C` | `0x212` on all 5203; the client reads the low `u16` as a GBD version |
 | `+0x10` | Grid dimension `1` on 3796, `8` on 1407; the writer profile uses `1` |
 | `+0x2C/+0x30/+0x34` | TBC offset, extent, and count; every chain consumed exactly its extent |
 | TBC extent and count | Extents ranged from 240 to 347952 bytes; counts ranged from 1 to 372 |
 | Region after TBC | Began at the TBC end rounded up to `0x80` on all 5203; exact adjacency on 670 |
-| `+0x68` | Low/high halfwords enclosed every triangle surface on all 5203; exact minimum/maximum on 5013, wider on 190 |
-| `+0x6C` | `0` on 1002, `1` on 4201; meaning unresolved |
+| `+0x68` | AND/OR of every triangle surface on all 5203 |
+| `+0x6C` | `0` on 1002, `1` on 4201; the low `u16` is the [tail directory](#gbd-grid-and-optional-tails) entry count |
 | `+0x70/+0x74/+0x78` | All three equaled `payloadEnd`, giving empty tails, on exactly the 1002 resources with `+0x6C == 0`; on the 4201 others at least one differed |
 | `+0x7C` | Zero on all 5203 |
 | Declared minimum/maximum boxes | Fourth float lane `1.0` in both on all 5203 |
@@ -227,8 +229,10 @@ Those two resource identities are:
 
 ### Raw triangle surfaces
 
-The census counted 3494118 triangles. Surface values are stored as `u16`;
-their meaning is unresolved.
+The census counted 3494118 triangles. Surface values are stored as `u16`.
+Client queries test bits 0 and 1, as the
+[surface filter](#surface-filter-and-winding) section describes. The meaning
+of the higher bits is unknown.
 
 | Raw surface | Triangles |
 |---|---|
@@ -322,7 +326,34 @@ consumer support the retained single-leaf profile. The tracked finding
 `xivl-decomp:docs/resource/phb-branching-tree.md` owns the
 [branching traversal and quantization observations](https://github.com/XIVLegacy/xivl-decomp/blob/main/docs/resource/phb-branching-tree.md),
 including the distinction between tree and bucket coordinates. Static
-inspection does not establish layout activation or movement-query surface masks.
+inspection does not establish layout activation.
+
+### Surface filter and winding
+
+`xivl-decomp:docs/resource/phb-surface-and-query-fields.md`, "Surface filter"
+and "Masks passed by client queries", establishes a masked comparison on the
+triangle surface word. Every nonzero filter identified there rejects a triangle
+when any masked bit is set. Camera queries use mask 1. The character proxy and
+the actor placement line use mask 2. A surface with bit 0 set is therefore
+invisible to the camera queries, and one with bit 1 set does not block the
+character proxy. No identified query tests a higher bit, which does not prove
+that those bits are unused.
+
+The same page, "Winding and normals", shows that line and radius queries hit
+both triangle faces. Winding sets the sign of the reported normal. The normal
+rule of the box overlap path is unknown. These are static results.
+
+### Surface aggregates
+
+Each GBD, TBC and TBD aggregate holds the bitwise AND of its member surface
+words in the low `u16` and their bitwise OR in the high `u16`.
+`xivl-decomp:docs/resource/phb-surface-and-query-fields.md`, "Surface
+aggregates", records the group rejection helper whose bit tests need this form.
+It also records the install comparison. The AND/OR pair matched all 5203 GBD
+aggregates and all 236758 TBC and 236758 TBD aggregates. A minimum/maximum pair
+misses 190 GBD aggregates and 4756 each of the TBC and TBD aggregates.
+Surfaces 1 and 2 separate the two rules: AND/OR gives `0x00030000` and
+minimum/maximum gives `0x00020001`.
 
 ## Retail branching-tree census
 
@@ -346,12 +377,12 @@ little-endian `u32` unless specified. The two TBC tables have one entry per TBD.
 | Chunk and offset | Layout |
 |---|---|
 | TBC `+0x00` | Eight-byte `PHB.TBC\0` tag |
-| TBC `+0x08` | Observed word `0x100`; semantic name unresolved |
+| TBC `+0x08` | Observed word `0x100`; the overlap paths check its low `u16` as a chunk version |
 | TBC `+0x0C` | Complete TBC byte extent |
 | TBC `+0x10/+0x20` | Minimum/maximum float boxes, four floats each |
 | TBC `+0x30` | TBD count |
 | TBC `+0x34/+0x38` | TBC-relative offset-table and extent-table offsets |
-| TBC `+0x3C` | Packed low/high `u16` surface aggregate |
+| TBC `+0x3C` | Packed AND/OR `u16` surface aggregate; no reader found in the traced query paths |
 | TBC `+0x40..+0x4F` | Zero throughout the census; semantic names unresolved |
 | TBD `+0x00` | Eight-byte `PHB.TBD\0` tag |
 | TBD `+0x08` | Complete TBD byte extent, including padding |
@@ -359,7 +390,7 @@ little-endian `u32` unless specified. The two TBC tables have one entry per TBD.
 | TBD `+0x14/+0x18` | Reference count and TBD-relative reference-list offset |
 | TBD `+0x1C` | Zero throughout the census; semantic name unresolved |
 | TBD `+0x20/+0x30` | Minimum/maximum float boxes, four floats each |
-| TBD `+0x40` | Packed low/high `u16` surface aggregate |
+| TBD `+0x40` | Packed AND/OR `u16` surface aggregate |
 | TBD `+0x44..+0x4F` | Zero throughout the census; semantic names unresolved |
 
 All 236758 TBCs contained exactly one TBD. Their offset and extent tables
@@ -454,10 +485,9 @@ grid-offset allocation was `align128(4*n^3)`, the descriptor allocation was
 rounded up to 128 bytes. All 724180 cells resolved to bounded terminated
 lists with valid IDs, and their union covered every resource's TBC IDs.
 
-Surface ranges enclosed their referenced triangle surfaces throughout the
-corpus. GBD aggregates were exact on 5013 resources and wider on 190;
-TBC and TBD aggregates were each exact on 232002 chunks and wider on 4756.
-Wider aggregates are not evidence of missing triangles or invalid references.
+Every surface aggregate equaled the AND/OR of its referenced triangle surfaces
+throughout the corpus. The [surface aggregates](#surface-aggregates) section
+gives the rule and its source.
 
 The existing install census establishes 1002 resources with empty optional
 tails and 4201 with nonempty tails, correlated exactly with GBD `+0x6C`
@@ -484,8 +514,16 @@ Selected private-input identities for those bounds:
 The [surveyed query](https://github.com/XIVLegacy/xivl-decomp/blob/main/docs/resource/phb-branching-tree.md#grid-buckets-and-triangle-references)
 reads the core grid/TBC/TBD route without reading GBD `+0x6C` or the three
 optional-tail offsets. Evidence tier: inferred that these tails are not a
-prerequisite for a larger tree in that query. The exact generation criterion,
-full tail semantics and requirements in other consumers remain unknown.
+prerequisite for a larger tree in that query.
+
+`xivl-decomp:docs/resource/phb-surface-and-query-fields.md`, "GBD tail tables",
+identifies the tails as a directory. GBD `+0x6C` is its `u16` entry count.
+GBD `+0x70` addresses a `u16` id table and GBD `+0x78` a `u32` block-offset
+table. The block with id `0x1E` holds named attributes, including the
+per-triangle `RaptureAttribute` array. The filtered query paths do not read the
+tail. No reader of GBD `+0x74` was found. That its table holds block sizes is an
+inference from one exemplar. The exact generation criterion, the remaining tail
+semantics and the requirements of other consumers remain unknown.
 
 ## Branching writer specification
 
@@ -584,10 +622,9 @@ does not enlarge those global index fields.
 
 The TBC contains tree metadata rather than separate vertex/triangle arrays.
 For each generated TBD and TBC, compute the aggregate from its referenced
-triangles as `minSurface | (maxSurface << 16)`. Compute the GBD aggregate
-over all triangles. Retail aggregates need not be tight; the validator should
-require enclosure rather than exact equality for retail inputs. New output
-can use exact extrema without assigning material names to raw surface words.
+triangles as `andSurfaces | (orSurfaces << 16)`. Compute the GBD aggregate
+over all triangles. The validator requires exact equality for retail inputs and
+new output. This assigns no material names to raw surface words.
 No additional surface field occurs in an ordinary 16-byte node or leaf.
 
 ### Validator and known-answer tests
@@ -653,8 +690,9 @@ geometry. Parser acceptance and decoded coordinates do not establish either.
    wall from both sides, and ascending and descending the stair treads.
 3. Test triangle edges, resource boundaries, spawn height, slope and step
    handling, and collision after reloading the placement.
-4. Establish which raw surface values and winding rules the movement consumer
-   accepts. Serialization retains these inputs without assigning semantics.
+4. Confirm the [surface mask and winding results](#surface-filter-and-winding)
+   for the authored surface values. Serialization retains these inputs without
+   assigning semantics.
 
 The retained single-leaf and branching writer profiles exclude
 dimension-eight GBD output grids and optional tail tables. Layout activation and
@@ -662,9 +700,9 @@ full-city walking acceptance remain separate requirements. The writer does
 not modify a layout, installed client, or prototype package.
 
 Remaining format questions include the exact retail split heuristic, the
-generation criterion and full semantics of optional tails, the meaning of
-GBD `+0x6C`, and why 190 GBD surface aggregates are wider than their triangle
-minimum/maximum. Remaining client questions are PHB
-binding and placement, movement surface masks and winding, and the floor,
-wall, and stair behavior listed above. Retaining unknown template bytes
-reduces the format scope; it does not answer those client questions.
+generation criterion of optional tails, the role of GBD `+0x74`, and the
+meaning of surface bits 2 and above. Remaining client questions are PHB binding
+and placement, live confirmation of the static surface mask and winding
+results, and the floor, wall, and stair behavior listed above. Retaining
+unknown template bytes reduces the format scope; it does not answer those
+client questions.

@@ -206,7 +206,8 @@ The promoted SEDB and RES evidence leaves these questions open:
 - what PHB, mtb, vins, and leaf put in the 0x10 field instead of a
   container size, and what bounds their real payloads;
 - what the overlapping trailing region of a RES directory describes;
-- what the RES directory `kind` values distinguish;
+- whether the RES directory `kind` is the payload alignment exponent that
+  file data suggests;
 - what `unknownB` points at, and whether it is always relative to 0x40;
 - whether a top-level container ever legitimately leaves trailing bytes.
   The parser preserves them as trailing entries either way.

@@ -144,8 +144,9 @@ and of vertical:
 | 7 | 55 | 8 | 41 |
 
 Every raw surface value `0..7` occurred on both orientations. These values do
-not separate floors from walls in this zone observation; their meaning remains
-unresolved.
+not separate floors from walls in this zone observation. The
+[surface filter](phb-collision.md#surface-filter-and-winding) section describes
+the bits that client queries test.
 
 ## Experimental PHB collision authoring
 

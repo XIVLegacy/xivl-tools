@@ -20,7 +20,7 @@ import pathlib
 import re
 import struct
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 GBD = 0xC0
@@ -114,6 +114,21 @@ def geometry(data: bytes, payload_end: int) -> Geometry:
         tuple(lower),
         tuple(upper),
     )
+
+
+def surface_aggregate(surfaces: Iterable[int]) -> int:
+    """Pack the AND of the surface words low and their OR high."""
+    low, high = 0xFFFF, 0
+    for surface in surfaces:
+        low &= surface
+        high |= surface
+    return high << 16 | low
+
+
+def aggregate_contains(stored: int, expected: int) -> bool:
+    """Whether stored has no extra AND bit and no missing OR bit."""
+    low, high = stored & 0xFFFF, stored >> 16
+    return low & expected == low and expected >> 16 & ~high == 0
 
 
 def distribution(label: str, counts: collections.Counter) -> None:
@@ -241,17 +256,16 @@ def main() -> int:
                     )
                 )
             surface_totals.update(g.surfaces)
-            aggregate = (max(g.surfaces) << 16) | min(g.surfaces)
+            aggregate = surface_aggregate(g.surfaces)
             stored_aggregate = u32(data, GBD + 0x68)
             aggregates[(stored_aggregate, aggregate)] += 1
             counts["GBD surface range contains triangle surfaces"] += (
-                stored_aggregate & 0xFFFF <= min(g.surfaces)
-                and stored_aggregate >> 16 >= max(g.surfaces)
+                aggregate_contains(stored_aggregate, aggregate)
             )
             counts["GBD surface aggregate matches triangles"] += (
-                u32(data, GBD + 0x68) == aggregate
+                stored_aggregate == aggregate
             )
-            if u32(data, GBD + 0x68) != aggregate:
+            if stored_aggregate != aggregate:
                 anomalies.append(
                     (
                         rid,
@@ -333,7 +347,7 @@ def main() -> int:
     )
     distribution("P5 min fourth lane", lanes[0])
     distribution("P5 max fourth lane", lanes[1])
-    distribution("P4 (stored,triangle min/max) aggregate pairs", aggregates)
+    distribution("P4 (stored,triangle AND/OR) aggregate pairs", aggregates)
     distribution("P6 containment by absolute per-axis tolerance", containment)
     worst, worst_id = largest_violation
     named.add(worst_id)

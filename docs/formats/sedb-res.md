@@ -49,7 +49,7 @@ All integer fields are little-endian.
 0x08  u32     unknownA   subtype-specific version meanings below
 0x0C  u16     flags      0x0000, 0x0200, or 0x0400 observed in DAT;
                          low byte has selected endian consumers below;
-                         remaining meaning unresolved
+                         high byte is an inferred alignment exponent
 0x0E  u16     headerSize declared payload boundary; RES directory rule below
                          (0x30, 0x40, 0x48 observed)
 0x10  u32     declaredSize  advisory; see "The 0x10 field" below. It is
@@ -108,7 +108,13 @@ consumers, not additional parser refusals.
 
 Inspection also adds the raw byte at +0x0C as `endianByte` for the following
 exact subtypes. This does not enable big-endian parsing or reinterpret the
-16-bit `flags` field. Byte +0x0D remains unresolved.
+16-bit `flags` field.
+
+None of the client functions decoded in
+`xivl-decomp:docs/resource/res-directory-semantics.md`, "SEDB header byte
++0x0D", reads that byte. The page infers from file data that it records the same
+alignment exponent as the [RES directory kind](#res-subresource-directory). The
+negative result covers only the decoded functions.
 
 | Subtype | Native use of +0x0C | Source and consumer VA |
 |---|---|---|
@@ -131,7 +137,7 @@ It remains `unknownA`. The SCB framing predicate requires +0x08 at least 2
 and +0x0C zero (`xivl-decomp:docs/resource/cut-scheduler-clip-layout.md`,
 "Resource header and directory"), without a consumer VA for those checks.
 Neither predicate supplies a new field name. Other +0x08 meanings, other
-+0x0C consumers, +0x0D, and subtype payloads remain gaps.
++0x0C consumers, any +0x0D consumer, and subtype payloads remain gaps.
 
 ## RES subresource directory
 
@@ -155,12 +161,21 @@ header fields are:
 Directory at `max(headerSize, 0x40)`, one 16-byte entry per subresource:
 
 ```text
-0x00  u32 index
+0x00  u32 index    zero-based index into the name table
 0x04  u32 offset   relative to the payload base,
                    max(headerSize, 0x40) + 16 * subresourceCount
 0x08  u32 size
-0x0C  u32 kind     0, 1, 2, and 4 observed; semantics unresolved
+0x0C  u32 kind     0, 1, 2, and 4 observed; not read by the traced
+                   client reader
 ```
+
+`xivl-decomp:docs/resource/res-directory-semantics.md`, "Fourth directory
+dword", shows that the client reader never uses `kind`. It infers from file data
+that `kind` is the base-2 logarithm of the payload alignment the file writer
+used. Every payload offset in the 9970 top-level RES files is a multiple of
+`1 << kind`. The page's "Child names" section shows that names match
+exactly, including case, over the complete stored name. Its "Parent type tag"
+section shows that the reader returns `typeName` without branching on it.
 
 Observed subresource contents include nested SEDB containers (`shd`,
 `wrb`, `SKL `) and non-SEDB trailing regions such as a name table.
@@ -244,8 +259,7 @@ The table gives raw value distributions as `value: header count`.
 
 Every subtype with an `endianByte` alias had byte +0x0C zero. CCB's observed
 0x0401 does not establish its low-byte meaning. The other untraced subtype
-fields and the high byte of `flags` remain unresolved regardless of their
-distributions.
+fields remain unresolved regardless of their distributions.
 
 All 83326 asset RES headers had matching entry and name counts, version 4000,
 and a names walk bounded by the owning file when starting at payload base
@@ -268,11 +282,10 @@ The 533540 directory rows had these kind distributions:
 
 For example, all 35978 shd and 20590 wrb directory children had kind 2,
 whereas RES children had kinds 1, 2 and 4. Non-SEDB children had kinds 0,
-1 and 2. These correlations do not assign meanings to kind values.
-`xivl-decomp:docs/resource/gtex-pwib-loader.md`, "Native consumer boundary",
-leaves the fourth directory dword without a promoted meaning, and
-`xivl-decomp:docs/resource/vfx-qix-resource-container.md`, "Banks that hold
-the blobs", explicitly leaves kind unresolved.
+1 and 2. The shd and wrb kinds equal the high `flags` byte of those headers,
+which fits the [inferred alignment exponent](#res-subresource-directory).
+Nested RES rows with kind 1 do not match that byte, which is 2 or 4 in every
+RES header, so the two fields are not always equal.
 
 The file-identity census records relative name, byte size and SHA-256 per
 input. Its UTF-8 TSV digest is
