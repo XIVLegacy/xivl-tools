@@ -104,6 +104,16 @@ advances by its size rounded up to 16 bytes. A final logical child may end
 at the parent boundary without rounding. Every logical and advanced extent
 must fit the SHD root.
 
+The client treats the word at `+0x0c` as the relative offset of the next chunk.
+Its two traced walks always advance by that word, stop when it is zero, and do
+not use the chunk size to advance
+(`xivl-decomp:docs/resource/shader-container-program-selection.md`, "Container
+layout"). This reader advances by the word only when it is at least the
+inclusive size. The results differ on an intermediate child whose word is zero,
+where the client stops and this reader continues at the rounded size. They also
+differ on a nonzero word below the inclusive size, which the client still
+follows. The report keeps the raw word under its padded-size name.
+
 At least one exact `FILE` child is required in each selected shd. The report
 retains each FILE's complete logical span, body span after the 16-byte header,
 padded-size word, and digests. It does not use a filename extension, candidate
@@ -123,12 +133,17 @@ or `declared-size-out-of-range`.
 `validate` performs the same bounded read and marks round-trip as not applicable.
 
 FILE descriptors, external-code flags, inline program offsets and lengths,
-program kind and version tokens, instructions, CTAB, constants, names, candidate
-selection, shader aliases, byte order conversion, preprocessing, and runtime
-binding are unresolved by this subset. No bytecode is disassembled or
+program kind and version tokens, instructions, CTAB, constants, names,
+candidate selection, shader aliases, byte order conversion, preprocessing, and
+runtime binding are not decoded by this subset.
+`xivl-decomp:docs/resource/shader-container-program-selection.md` documents the
+client's use of the name, descriptor, external program source, `VCAP` and
+`PCAP` records, constant and sampler binding, and program selection. It leaves
+descriptor word `+0x14`, FILE word `+0x10`, vertex second-mask bit `0x100`, and
+pixel second-mask bit `0x08` unknown. No bytecode is disassembled or
 interpreted. Framing success establishes no GPU acceptance, shader semantics,
-rendering parity, writing, or lossless export. The PRAM and wrapper restrictions
-in the reused material reader also limit this shader subset.
+rendering parity, writing, or lossless export. The PRAM and wrapper
+restrictions in the reused material reader also limit this shader subset.
 
 Authored public cases cover multiple FILE envelopes, both advance forms,
 nonzero padding and opaque bodies, unknown children, nested RES paths, PWIB,
