@@ -19,7 +19,15 @@ import struct
 import sys
 from dataclasses import dataclass
 
-from census_phb import GBD, RESOURCE_PATH, floats, span, u32
+from census_phb import (
+    GBD,
+    RESOURCE_PATH,
+    aggregate_contains,
+    floats,
+    span,
+    surface_aggregate,
+    u32,
+)
 
 
 def require(condition: bool, message: str) -> None:
@@ -125,12 +133,9 @@ def measure_float_box(label: str, stored: Box, actual: Box, m: Measurements) -> 
 def measure_aggregate(
     label: str, stored: int, selected: list[int], m: Measurements
 ) -> None:
-    lower, upper = min(selected), max(selected)
-    m.hist(
-        label + " aggregate matches referenced surfaces",
-        stored == (upper << 16 | lower),
-    )
-    contains = stored & 0xFFFF <= lower and stored >> 16 >= upper
+    expected = surface_aggregate(selected)
+    m.hist(label + " aggregate matches referenced surfaces", stored == expected)
+    contains = aggregate_contains(stored, expected)
     m.hist(label + " aggregate contains referenced surfaces", contains)
     m.counts["surface ranges outside referenced geometry"] += not contains
 

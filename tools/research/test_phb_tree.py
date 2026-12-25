@@ -15,6 +15,7 @@ from census_phb_tree import (
     analyze_tbd,
     candidate_slots,
     leaf_slice,
+    measure_aggregate,
 )
 
 
@@ -198,6 +199,25 @@ class TreeChecks(unittest.TestCase):
             ),
             list(range(1101)),
         )
+
+    def test_surface_aggregates_are_bitwise_and_or(self):
+        for surfaces, stored, matches, contains in (
+            ([1, 2], 0x00030000, True, True),
+            ([1, 2], 0x00020001, False, False),
+            ([1, 2], 0x00070000, False, True),
+            ([4, 5], 0x00050004, True, True),
+        ):
+            with self.subTest(surfaces=surfaces, stored=stored):
+                m = Measurements()
+                measure_aggregate("GBD", stored, surfaces, m)
+                self.assertEqual(
+                    m.histograms["GBD aggregate matches referenced surfaces"],
+                    {str(matches): 1},
+                )
+                self.assertEqual(
+                    m.histograms["GBD aggregate contains referenced surfaces"],
+                    {str(contains): 1},
+                )
 
     def test_reference_packing_boundaries(self):
         self.assertEqual(leaf_slice(0, 1), (0, 1))

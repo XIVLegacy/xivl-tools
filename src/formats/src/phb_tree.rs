@@ -171,15 +171,18 @@ fn query_coordinates(query: Box3, bounds: Box3) -> ([u16; 3], [u16; 3]) {
     )
 }
 
+/// The low halfword is the bitwise AND of the member surfaces and the high
+/// halfword is their bitwise OR.
+pub(crate) fn surface_aggregate(surfaces: impl IntoIterator<Item = u16>) -> u32 {
+    let (all, any) = surfaces
+        .into_iter()
+        .fold((u16::MAX, 0), |(all, any), s| (all & s, any | s));
+    u32::from(all) | (u32::from(any) << 16)
+}
+
 fn aggregate(data: &[u8], at: usize, surfaces: impl Iterator<Item = u16>) -> Result<()> {
-    let word = u32_at(data, at)?;
-    let low = word as u16;
-    let high = (word >> 16) as u16;
-    if low > high || surfaces.into_iter().any(|s| s < low || s > high) {
-        return Err(error(
-            at,
-            "PHB surface aggregate does not enclose references",
-        ));
+    if u32_at(data, at)? != surface_aggregate(surfaces) as usize {
+        return Err(error(at, "PHB surface aggregate does not match references"));
     }
     Ok(())
 }
@@ -202,8 +205,8 @@ fn aligned(at: usize, size: usize) -> Result<()> {
 }
 
 /// Re-read a complete PHB, including retail dimension-eight grids and opaque tails.
-/// Surface aggregates may be wider than the referenced range. Retail float boxes
-/// allow the measured 0.001 world-unit excursion; node coverage uses query biases.
+/// Surface aggregates must equal the AND/OR of the referenced surfaces. Retail
+/// float boxes allow the measured 0.001 world-unit excursion; node coverage uses query biases.
 pub fn validate_phb_tree(data: &[u8]) -> Result<PhbTreeReport> {
     tag(data, 0, b"SEDBPHB\0")?;
     tag(data, GBD, b"PHB.GBD\0")?;
@@ -845,11 +848,34 @@ mod tests {
     }
 
     #[test]
-    fn retail_enclosure_accepts_wider_aggregates_and_biased_nodes() {
-        let mut b = oracle();
-        for at in [0x128, 0x2fc, 0x370] {
-            put32(&mut b, at, 0xffff0000);
+    fn validator_requires_and_or_surface_aggregates() {
+        let mut valid = oracle();
+        for (triangle, surface) in [1, 2, 1, 2].into_iter().enumerate() {
+            put16(&mut valid, 0x446 + triangle * 8, surface);
         }
+        for at in [0x128, 0x2fc, 0x370] {
+            put32(&mut valid, at, 0x0003_0000);
+        }
+        validate_phb_tree(&valid).unwrap();
+        for at in [0x128, 0x2fc, 0x370] {
+            // Minimum/maximum, then a range wider than the AND/OR pair.
+            for word in [0x0002_0001, 0xffff_0000] {
+                let mut b = valid.clone();
+                put32(&mut b, at, word);
+                let e = validate_phb_tree(&b).unwrap_err();
+                assert_eq!(e.kind(), ErrorKind::InvalidAttributeValue);
+                assert_eq!(e.offset(), at as u64);
+                assert_eq!(
+                    e.detail(),
+                    "PHB surface aggregate does not match references"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn retail_enclosure_accepts_biased_nodes() {
+        let mut b = oracle();
         put16(&mut b, 0x398, 0x7fff);
         let report = validate_phb_tree(&b).unwrap();
         assert_eq!(
